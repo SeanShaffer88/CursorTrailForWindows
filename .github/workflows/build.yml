@@ -9,34 +9,57 @@ jobs:
   windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
-      - name: Build with MSVC
+      - name: Build with MSVC and CMake
+        id: cmake_build
         shell: cmd
         run: |
           cmake --build build --config Release --parallel > build\msvc-build.log 2>&1
           set "build_status=%ERRORLEVEL%"
           type build\msvc-build.log
           exit /b %build_status%
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Verify standalone MSVC build
+        id: native_build
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
+          if not defined VS_PATH (echo Visual Studio C++ tools not found. & exit /b 1)
+          call "%VS_PATH%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          call build.cmd > build\build-cmd.log 2>&1
+          set "build_status=%ERRORLEVEL%"
+          type build\build-cmd.log
+          exit /b %build_status%
       - name: Annotate MSVC build errors
-        if: failure()
+        if: failure() && (steps.cmake_build.outcome == 'failure' || steps.native_build.outcome == 'failure')
         shell: pwsh
         run: |
-          if (Test-Path build/msvc-build.log) {
-            $errors = @(Select-String -Path build/msvc-build.log -Pattern '(?i)\berror\b|fatal|failed')
-            $lines = if ($errors.Count) { $errors | Select-Object -Last 30 | ForEach-Object { $_.Line } } else { Get-Content build/msvc-build.log -Tail 40 }
+          $log = if ('${{ steps.native_build.outcome }}' -eq 'failure') { 'build/build-cmd.log' } else { 'build/msvc-build.log' }
+          if (Test-Path $log) {
+            $errors = @(Select-String -Path $log -Pattern '(?i)\berror\b|fatal|failed')
+            $lines = if ($errors.Count) { $errors | Select-Object -Last 30 | ForEach-Object { $_.Line } } else { Get-Content $log -Tail 40 }
             $message = ($lines -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
             Write-Output "::error title=MSVC build failed::$message"
+          } else {
+            Write-Output '::error::MSVC environment setup failed before the build log was created.'
           }
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Stage portable package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/package | Out-Null
+          Copy-Item build/Release/CursorTrail.exe build/package/CursorTrail.exe
+          Copy-Item release/config.json build/package/config.json
       - uses: actions/upload-artifact@v4
         with:
           name: CursorTrail-windows-x64
-          path: build/Release/CursorTrail.exe
+          path: build/package/
+          if-no-files-found: error
   core-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cmake -S . -B build -DBUILD_TESTING=ON
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
