@@ -1,0 +1,424 @@
+#include "settings.hpp"
+#include "resource.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <windowsx.h>
+
+namespace ct {
+namespace {
+constexpr wchar_t kSettingsClass[] = L"CursorTrail.Settings";
+constexpr int kWidth = 440, kHeight = 650;
+constexpr COLORREF kBg = RGB(29, 32, 33);
+constexpr COLORREF kSurface = RGB(40, 40, 40);
+constexpr COLORREF kRaised = RGB(50, 48, 47);
+constexpr COLORREF kBorder = RGB(80, 73, 69);
+constexpr COLORREF kText = RGB(235, 219, 178);
+constexpr COLORREF kMuted = RGB(168, 153, 132);
+constexpr COLORREF kRed = RGB(251, 73, 52);
+constexpr COLORREF kDeepRed = RGB(204, 36, 29);
+constexpr COLORREF kGreen = RGB(184, 187, 38);
+struct Box { int l, t, r, b; };
+bool inside(Box b, int x, int y) { return x >= b.l && x < b.r && y >= b.t && y < b.b; }
+UINT fitted_dpi(UINT monitor_dpi, RECT work) {
+    const long available_width = std::max(1L, work.right - work.left - 16);
+    const long available_height = std::max(1L, work.bottom - work.top - 16);
+    const auto fit = static_cast<UINT>(std::max(48L, std::min(available_width * 96 / kWidth,
+                                                            available_height * 96 / kHeight)));
+    return std::min(monitor_dpi ? monitor_dpi : 96u, fit);
+}
+COLORREF rgb(Color c) { return RGB(c.r, c.g, c.b); }
+std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+
+class Painter {
+public:
+    Painter(HDC dc, UINT dpi) : dc_(dc), dpi_(dpi) { SetBkMode(dc_, TRANSPARENT); }
+    int s(int n) const { return MulDiv(n, static_cast<int>(dpi_), 96); }
+    RECT rect(Box b) const { return {s(b.l), s(b.t), s(b.r), s(b.b)}; }
+    void fill(Box b, COLORREF color) {
+        RECT r = rect(b); HBRUSH brush = CreateSolidBrush(color); FillRect(dc_, &r, brush); DeleteObject(brush);
+    }
+    void round(Box b, COLORREF background, COLORREF border = CLR_INVALID, int radius = 9) {
+        RECT r = rect(b);
+        HBRUSH brush = CreateSolidBrush(background);
+        HPEN pen = border == CLR_INVALID ? static_cast<HPEN>(GetStockObject(NULL_PEN)) : CreatePen(PS_SOLID, std::max(1, s(1)), border);
+        HGDIOBJ old_b = SelectObject(dc_, brush), old_p = SelectObject(dc_, pen);
+        RoundRect(dc_, r.left, r.top, r.right, r.bottom, s(radius), s(radius));
+        SelectObject(dc_, old_p); SelectObject(dc_, old_b);
+        if (border != CLR_INVALID) DeleteObject(pen);
+        DeleteObject(brush);
+    }
+    void circle(int x, int y, int radius, COLORREF color, COLORREF border = CLR_INVALID) {
+        HBRUSH brush = CreateSolidBrush(color);
+        HPEN pen = border == CLR_INVALID ? static_cast<HPEN>(GetStockObject(NULL_PEN)) : CreatePen(PS_SOLID, std::max(1, s(1)), border);
+        HGDIOBJ old_b = SelectObject(dc_, brush), old_p = SelectObject(dc_, pen);
+        Ellipse(dc_, s(x - radius), s(y - radius), s(x + radius), s(y + radius));
+        SelectObject(dc_, old_p); SelectObject(dc_, old_b);
+        if (border != CLR_INVALID) DeleteObject(pen);
+        DeleteObject(brush);
+    }
+    void text(Box b, const std::wstring& value, int size, COLORREF color, int weight = FW_NORMAL,
+              UINT flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE) {
+        HFONT font = CreateFontW(-s(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HGDIOBJ old = SelectObject(dc_, font);
+        SetTextColor(dc_, color); RECT r = rect(b);
+        DrawTextW(dc_, value.c_str(), -1, &r, flags | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc_, old); DeleteObject(font);
+    }
+    void slider(int y, float value, COLORREF accent = kRed) {
+        value = std::clamp(value, 0.0f, 1.0f);
+        constexpr int left = 34, right = 406;
+        fill({left, y - 2, right, y + 2}, kBorder);
+        int x = left + static_cast<int>(std::lround((right - left) * value));
+        fill({left, y - 2, x, y + 2}, accent);
+        circle(x, y, 6, kText, accent);
+    }
+private:
+    HDC dc_; UINT dpi_;
+};
+
+constexpr std::array<Color, 16> kPalette = {{
+    {251,73,52}, {177,98,246}, {119,222,69}, {250,189,47},
+    {131,211,255}, {255,126,185}, {255,143,69}, {235,219,178},
+    {204,36,29}, {111,82,204}, {42,165,121}, {215,153,33},
+    {69,133,198}, {211,134,155}, {255,245,228}, {255,255,255}
+}};
+const Box kModeButtons[3] = {{28, 111, 150, 145}, {159, 111, 281, 145}, {290, 111, 412, 145}};
+const int kEffectSliders[3] = {220, 276, 332};
+const int kRgbSliders[3] = {379, 435, 491};
+}
+
+Settings::Settings(HINSTANCE instance, HWND owner, UiDelegate& delegate)
+    : instance_(instance), owner_(owner), delegate_(delegate) {}
+Settings::~Settings() { destroy(); }
+int Settings::scale(int n) const { return MulDiv(n, static_cast<int>(dpi_), 96); }
+
+bool Settings::show() {
+    if (!window_) {
+        WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.hInstance = instance_;
+        wc.lpfnWndProc = window_proc; wc.lpszClassName = kSettingsClass;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+        POINT cursor{}; GetCursorPos(&cursor);
+        MONITORINFO info{}; info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &info))
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &info.rcWork, 0);
+        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, kSettingsClass, L"CursorTrail settings", WS_POPUP | WS_SYSMENU,
+                                  info.rcWork.left, info.rcWork.top, kWidth, kHeight, owner_, nullptr, instance_, this);
+        if (!window_) return false;
+        dpi_ = fitted_dpi(GetDpiForWindow(window_), info.rcWork);
+        int width = scale(kWidth), height = scale(kHeight);
+        int x = info.rcWork.left + std::max(0L, (info.rcWork.right - info.rcWork.left - width) / 2);
+        int y = info.rcWork.top + std::max(0L, (info.rcWork.bottom - info.rcWork.top - height) / 2);
+        SetWindowPos(window_, HWND_TOP, x, y, width, height, SWP_NOACTIVATE);
+    }
+    editing_color_ = 0; dragging_ = 0; capturing_hotkey_ = false; shortcut_hint_.clear();
+    ShowWindow(window_, SW_SHOWNORMAL);
+    SetForegroundWindow(window_); SetFocus(window_); InvalidateRect(window_, nullptr, FALSE);
+    return true;
+}
+void Settings::refresh() { if (window_) InvalidateRect(window_, nullptr, FALSE); }
+void Settings::destroy() { if (window_) { DestroyWindow(window_); window_ = nullptr; } }
+void Settings::accept_current_hotkey() {
+    capturing_hotkey_ = false;
+    shortcut_hint_.clear();
+    refresh();
+}
+void Settings::apply(const Config& config) { delegate_.update_config(config); refresh(); }
+
+void Settings::paint(HDC dc) {
+    Painter p(dc, dpi_);
+    Config c = delegate_.current_config();
+    p.fill({0, 0, kWidth, kHeight}, kBg);
+    p.fill({0, 0, kWidth, 2}, kDeepRed);
+    p.round({16, 13, 50, 47}, RGB(68, 38, 34), RGB(110, 51, 43), 9);
+    HICON icon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_CURSORTRAIL), IMAGE_ICON,
+                                              scale(24), scale(24), LR_SHARED));
+    if (icon) DrawIconEx(dc, scale(21), scale(18), icon, scale(24), scale(24), 0, nullptr, DI_NORMAL);
+    p.text({59, 12, 250, 34}, L"CursorTrail", 18, kText, FW_BOLD);
+    p.text({60, 34, 250, 49}, L"DESKTOP OVERLAY", 9, kMuted, FW_SEMIBOLD);
+    p.round({297, 18, 369, 43}, c.enabled ? RGB(48, 54, 38) : RGB(54, 49, 44));
+    p.circle(309, 30, 3, c.enabled ? kGreen : kMuted);
+    p.text({318, 18, 366, 43}, c.enabled ? L"LIVE" : L"PAUSED", 10, c.enabled ? kGreen : kMuted, FW_BOLD);
+    p.round({389, 15, 424, 47}, kSurface, kBorder, 7);
+    p.text({389, 15, 424, 46}, L"×", 20, kMuted, FW_NORMAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    if (!editing_color_) {
+        p.round({16, 68, 424, 159}, kSurface, kBorder);
+        p.text({28, 78, 185, 101}, L"TRAIL MODE", 10, kMuted, FW_BOLD);
+        p.text({239, 78, 412, 101}, L"CHANGES APPLY LIVE", 9, kMuted, FW_SEMIBOLD,
+               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        const wchar_t* names[] = {L"Ribbon", L"Sparks", L"Hybrid"};
+        const TrailMode modes[] = {TrailMode::Ribbon, TrailMode::Sparks, TrailMode::Hybrid};
+        for (int i = 0; i < 3; ++i) {
+            bool selected = c.mode == modes[i];
+            bool focus = keyboard_focus_ && focus_ == i;
+            p.round(kModeButtons[i], selected ? RGB(70, 42, 38) : kRaised, selected || focus ? kRed : kBorder, 7);
+            p.text(kModeButtons[i], names[i], 12, selected ? RGB(255, 204, 190) : kText, FW_SEMIBOLD,
+                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        p.round({16, 169, 424, 357}, kSurface, kBorder);
+        wchar_t value[40]{};
+        p.text({30, 180, 180, 201}, L"DURATION", 10, kMuted, FW_BOLD);
+        std::swprintf(value, std::size(value), L"%d ms", c.fade_duration_ms);
+        p.text({265, 180, 408, 201}, value, 13, kText, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        p.slider(kEffectSliders[0], (c.fade_duration_ms - 100) / 1400.0f);
+        p.text({30, 236, 180, 257}, L"THICKNESS", 10, kMuted, FW_BOLD);
+        std::swprintf(value, std::size(value), L"%.1f px", c.max_thickness_px);
+        p.text({265, 236, 408, 257}, value, 13, kText, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        p.slider(kEffectSliders[1], (c.max_thickness_px - 2.0f) / 30.0f);
+        p.text({30, 292, 180, 313}, L"GLOW INTENSITY", 10, kMuted, FW_BOLD);
+        std::swprintf(value, std::size(value), L"%.1f×", c.glow_intensity);
+        p.text({265, 292, 408, 313}, value, 13, kText, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        p.slider(kEffectSliders[2], c.glow_intensity / 2.0f);
+        if (keyboard_focus_ && focus_ >= 3 && focus_ <= 5) {
+            int y = kEffectSliders[focus_ - 3];
+            p.round({25, y - 12, 415, y + 13}, kSurface, kRed, 6);
+            float v = focus_ == 3 ? (c.fade_duration_ms - 100) / 1400.0f :
+                      focus_ == 4 ? (c.max_thickness_px - 2.0f) / 30.0f : c.glow_intensity / 2.0f;
+            p.slider(y, v);
+        }
+        p.round({16, 367, 424, 458}, kSurface, kBorder);
+        p.text({28, 377, 240, 396}, L"COLOR PALETTE", 10, kMuted, FW_BOLD);
+        p.text({260, 377, 412, 396}, L"TAP TO CUSTOMIZE", 9, kMuted, FW_SEMIBOLD,
+               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        Box color_boxes[] = {{28, 406, 212, 446}, {228, 406, 412, 446}};
+        Color colors[] = {c.primary, c.core};
+        for (int i = 0; i < 2; ++i) {
+            Box box = color_boxes[i];
+            p.round(box, kRaised, keyboard_focus_ && focus_ == 6 + i ? kRed : kBorder, 7);
+            p.round({box.l + 7, box.t + 7, box.l + 33, box.b - 7}, rgb(colors[i]), CLR_INVALID, 5);
+            p.text({box.l + 40, box.t + 3, box.r - 4, box.t + 19}, i == 0 ? L"PRIMARY" : L"HOT CORE", 9, kMuted, FW_BOLD);
+            p.text({box.l + 40, box.t + 18, box.r - 4, box.b - 2}, widen(color_hex(colors[i])), 11, kText, FW_SEMIBOLD);
+        }
+        p.round({16, 468, 424, 519}, kSurface, keyboard_focus_ && focus_ == 8 ? kRed : kBorder);
+        p.text({30, 473, 260, 492}, L"Idle sleep", 12, kText, FW_SEMIBOLD);
+        p.text({30, 491, 300, 510}, L"Stop drawing when the trail fades", 10, kMuted);
+        p.round({365, 482, 410, 505}, c.idle_fps_sleep ? kDeepRed : kBorder, CLR_INVALID, 20);
+        p.circle(c.idle_fps_sleep ? 399 : 376, 493, 8, c.idle_fps_sleep ? kText : kMuted);
+        p.round({16, 528, 424, 580}, kSurface, keyboard_focus_ && focus_ == 9 ? kRed : kBorder);
+        p.text({30, 533, 215, 553}, L"Global shortcut", 12, kText, FW_SEMIBOLD);
+        std::wstring hint = !shortcut_hint_.empty() ? shortcut_hint_ :
+                            capturing_hotkey_ ? L"Press a shortcut · Esc to cancel" :
+                            delegate_.hotkey_available() ? L"Click to record a new shortcut" : L"Unavailable · click to change";
+        p.text({30, 551, 255, 572}, hint, 10, capturing_hotkey_ ? kRed : kMuted);
+        p.text({249, 536, 410, 572}, capturing_hotkey_ ? L"RECORDING" : widen(c.toggle_hotkey), 11,
+               capturing_hotkey_ ? kRed : kText, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        p.round({16, 590, 215, 634}, c.enabled ? RGB(76, 42, 38) : kDeepRed,
+                keyboard_focus_ && focus_ == 10 ? kText : kRed, 8);
+        p.text({16, 590, 215, 634}, c.enabled ? L"PAUSE TRAIL" : L"ENABLE TRAIL", 11, kText, FW_BOLD,
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        p.round({225, 590, 424, 634}, kRaised, keyboard_focus_ && focus_ == 11 ? kRed : kBorder, 8);
+        p.text({225, 590, 424, 634}, L"CLOSE", 11, kText, FW_BOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        Color selected = editing_color_ == 1 ? c.primary : c.core;
+        p.round({16, 68, 424, 580}, kSurface, kBorder);
+        p.text({28, 81, 250, 105}, editing_color_ == 1 ? L"PRIMARY COLOR" : L"HOT CORE COLOR", 11, kMuted, FW_BOLD);
+        p.text({250, 81, 412, 105}, widen(color_hex(selected)), 14, kText, FW_BOLD,
+               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        p.round({28, 116, 412, 202}, rgb(selected), kBorder, 10);
+        p.text({28, 213, 260, 235}, L"QUICK SWATCHES", 10, kMuted, FW_BOLD);
+        p.text({250, 213, 412, 235}, L"OR MIX BELOW", 9, kMuted, FW_SEMIBOLD,
+               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        for (int i = 0; i < 16; ++i) {
+            int x = 28 + (i % 8) * 48, y = 243 + (i / 8) * 44;
+            p.round({x, y, x + 39, y + 34}, rgb(kPalette[i]), selected == kPalette[i] ? kText : kBorder, 6);
+        }
+        const wchar_t* labels[] = {L"RED", L"GREEN", L"BLUE"};
+        int values[] = {selected.r, selected.g, selected.b};
+        COLORREF accents[] = {RGB(251, 73, 52), RGB(142, 192, 124), RGB(131, 165, 218)};
+        for (int i = 0; i < 3; ++i) {
+            int y = kRgbSliders[i];
+            p.text({30, y - 37, 180, y - 17}, labels[i], 10, kMuted, FW_BOLD);
+            p.text({300, y - 37, 408, y - 17}, std::to_wstring(values[i]), 13, kText, FW_SEMIBOLD,
+                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            if (keyboard_focus_ && focus_ == i) p.round({25, y - 12, 415, y + 13}, kSurface, kRed, 6);
+            p.slider(y, values[i] / 255.0f, accents[i]);
+        }
+        p.text({30, 522, 410, 560}, L"Choose a swatch or mix any RGB color.", 11, kMuted);
+        p.round({16, 590, 424, 634}, kDeepRed, keyboard_focus_ && focus_ == 3 ? kText : kRed, 8);
+        p.text({16, 590, 424, 634}, L"DONE", 11, kText, FW_BOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+void Settings::drag_to(int x) {
+    if (!dragging_) return;
+    float value = std::clamp((x - 34) / 372.0f, 0.0f, 1.0f);
+    Config c = delegate_.current_config();
+    if (dragging_ == 1) c.fade_duration_ms = static_cast<int>(std::lround((100 + value * 1400) / 10.0f)) * 10;
+    else if (dragging_ == 2) c.max_thickness_px = std::round((2 + value * 30) * 2) / 2;
+    else if (dragging_ == 3) c.glow_intensity = std::round(value * 20) / 10;
+    else {
+        Color& color = editing_color_ == 1 ? c.primary : c.core;
+        auto channel = static_cast<std::uint8_t>(std::lround(value * 255));
+        if (dragging_ == 4) color.r = channel;
+        if (dragging_ == 5) color.g = channel;
+        if (dragging_ == 6) color.b = channel;
+    }
+    apply(c);
+}
+
+void Settings::click(int x, int y) {
+    keyboard_focus_ = false;
+    if (inside({389, 15, 424, 47}, x, y)) { ShowWindow(window_, SW_HIDE); capturing_hotkey_ = false; return; }
+    Config c = delegate_.current_config();
+    if (editing_color_) {
+        if (inside({16, 590, 424, 634}, x, y)) { editing_color_ = 0; focus_ = 0; refresh(); return; }
+        for (int i = 0; i < 16; ++i) {
+            int sx = 28 + (i % 8) * 48, sy = 243 + (i / 8) * 44;
+            if (inside({sx, sy, sx + 39, sy + 34}, x, y)) {
+                (editing_color_ == 1 ? c.primary : c.core) = kPalette[i]; apply(c); return;
+            }
+        }
+        for (int i = 0; i < 3; ++i) if (inside({24, kRgbSliders[i] - 13, 416, kRgbSliders[i] + 14}, x, y)) {
+            dragging_ = 4 + i; SetCapture(window_); drag_to(x); return;
+        }
+        return;
+    }
+    for (int i = 0; i < 3; ++i) if (inside(kModeButtons[i], x, y)) {
+        c.mode = i == 0 ? TrailMode::Ribbon : i == 1 ? TrailMode::Sparks : TrailMode::Hybrid;
+        apply(c); return;
+    }
+    for (int i = 0; i < 3; ++i) if (inside({24, kEffectSliders[i] - 13, 416, kEffectSliders[i] + 14}, x, y)) {
+        dragging_ = i + 1; SetCapture(window_); drag_to(x); return;
+    }
+    if (inside({28, 406, 212, 446}, x, y) || inside({228, 406, 412, 446}, x, y)) {
+        editing_color_ = x < 220 ? 1 : 2; focus_ = 0; refresh(); return;
+    }
+    if (inside({16, 468, 424, 519}, x, y)) { c.idle_fps_sleep = !c.idle_fps_sleep; apply(c); return; }
+    if (inside({16, 528, 424, 580}, x, y)) {
+        capturing_hotkey_ = true; shortcut_hint_.clear(); SetFocus(window_); refresh(); return;
+    }
+    if (inside({16, 590, 215, 634}, x, y)) { c.enabled = !c.enabled; apply(c); return; }
+    if (inside({225, 590, 424, 634}, x, y)) { ShowWindow(window_, SW_HIDE); return; }
+}
+
+void Settings::key_down(WPARAM key) {
+    if (capturing_hotkey_) {
+        if (key == VK_ESCAPE) { capturing_hotkey_ = false; shortcut_hint_.clear(); refresh(); return; }
+        if (key == VK_CONTROL || key == VK_SHIFT || key == VK_MENU || key == VK_LWIN || key == VK_RWIN) return;
+        unsigned mods = 0;
+        if (GetKeyState(VK_CONTROL) & 0x8000) mods |= Hotkey::Ctrl;
+        if (GetKeyState(VK_MENU) & 0x8000) mods |= Hotkey::Alt;
+        if (GetKeyState(VK_SHIFT) & 0x8000) mods |= Hotkey::Shift;
+        if ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) mods |= Hotkey::Win;
+        if (!mods || !((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9') || (key >= VK_F1 && key <= VK_F24))) {
+            shortcut_hint_ = L"Use a modifier + letter, digit, or F-key"; refresh(); return;
+        }
+        std::wstring error;
+        if (delegate_.change_hotkey({mods, static_cast<unsigned>(key)}, error)) {
+            capturing_hotkey_ = false; shortcut_hint_.clear();
+        } else shortcut_hint_ = L"Shortcut in use · try another";
+        refresh(); return;
+    }
+    if (key == VK_ESCAPE) {
+        if (editing_color_) { editing_color_ = 0; focus_ = 0; refresh(); }
+        else ShowWindow(window_, SW_HIDE);
+        return;
+    }
+    if (key == VK_TAB) {
+        keyboard_focus_ = true;
+        int count = editing_color_ ? 4 : 12;
+        int delta = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
+        focus_ = (focus_ + delta + count) % count; refresh(); return;
+    }
+    if (key == VK_LEFT || key == VK_RIGHT) {
+        int direction = key == VK_LEFT ? -1 : 1;
+        Config c = delegate_.current_config();
+        if (editing_color_ && focus_ < 3) {
+            Color& color = editing_color_ == 1 ? c.primary : c.core;
+            auto* channel = focus_ == 0 ? &color.r : focus_ == 1 ? &color.g : &color.b;
+            *channel = static_cast<std::uint8_t>(std::clamp(static_cast<int>(*channel) + direction, 0, 255));
+        } else if (!editing_color_ && focus_ == 3) c.fade_duration_ms = std::clamp(c.fade_duration_ms + direction * 10, 100, 1500);
+        else if (!editing_color_ && focus_ == 4) c.max_thickness_px = std::clamp(c.max_thickness_px + direction * 0.5f, 2.0f, 32.0f);
+        else if (!editing_color_ && focus_ == 5) c.glow_intensity = std::clamp(c.glow_intensity + direction * 0.1f, 0.0f, 2.0f);
+        else return;
+        apply(c); return;
+    }
+    if (key == VK_RETURN || key == VK_SPACE) {
+        if (editing_color_) { if (focus_ == 3) { editing_color_ = 0; focus_ = 0; refresh(); } return; }
+        if (focus_ <= 2) { Box b = kModeButtons[focus_]; click((b.l + b.r) / 2, (b.t + b.b) / 2); }
+        else if (focus_ == 6) click(100, 425);
+        else if (focus_ == 7) click(300, 425);
+        else if (focus_ == 8) click(100, 490);
+        else if (focus_ == 9) click(100, 550);
+        else if (focus_ == 10) click(100, 610);
+        else if (focus_ == 11) click(300, 610);
+        keyboard_focus_ = true; refresh();
+    }
+}
+
+LRESULT CALLBACK Settings::window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    Settings* self = reinterpret_cast<Settings*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+        self = static_cast<Settings*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);
+        self->window_ = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    return self ? self->handle(message, wparam, lparam) : DefWindowProcW(hwnd, message, wparam, lparam);
+}
+LRESULT Settings::handle(UINT message, WPARAM wparam, LPARAM lparam) {
+    switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps{}; HDC dc = BeginPaint(window_, &ps);
+            RECT client{}; GetClientRect(window_, &client);
+            HDC buffer = CreateCompatibleDC(dc);
+            HBITMAP bitmap = CreateCompatibleBitmap(dc, client.right, client.bottom);
+            HGDIOBJ previous = SelectObject(buffer, bitmap);
+            paint(buffer);
+            BitBlt(dc, 0, 0, client.right, client.bottom, buffer, 0, 0, SRCCOPY);
+            SelectObject(buffer, previous); DeleteObject(bitmap); DeleteDC(buffer);
+            EndPaint(window_, &ps); return 0;
+        }
+        case WM_ERASEBKGND: return 1;
+        case WM_NCHITTEST: {
+            POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}; ScreenToClient(window_, &pt);
+            int x = MulDiv(pt.x, 96, static_cast<int>(dpi_)); int y = MulDiv(pt.y, 96, static_cast<int>(dpi_));
+            if (y >= 0 && y < 60 && x < 380) return HTCAPTION;
+            return HTCLIENT;
+        }
+        case WM_LBUTTONDOWN:
+            SetFocus(window_);
+            click(MulDiv(GET_X_LPARAM(lparam), 96, static_cast<int>(dpi_)),
+                  MulDiv(GET_Y_LPARAM(lparam), 96, static_cast<int>(dpi_))); return 0;
+        case WM_MOUSEMOVE:
+            if (dragging_ && (wparam & MK_LBUTTON)) drag_to(MulDiv(GET_X_LPARAM(lparam), 96, static_cast<int>(dpi_)));
+            return 0;
+        case WM_LBUTTONUP:
+            if (dragging_) { dragging_ = 0; ReleaseCapture(); } return 0;
+        case WM_CAPTURECHANGED: dragging_ = 0; return 0;
+        case WM_KILLFOCUS:
+            if (capturing_hotkey_) { capturing_hotkey_ = false; shortcut_hint_.clear(); refresh(); }
+            return 0;
+        case WM_KEYDOWN: case WM_SYSKEYDOWN: key_down(wparam); return 0;
+        case WM_SYSCHAR: return 0;
+        case WM_DPICHANGED: {
+            auto* suggested = reinterpret_cast<RECT*>(lparam);
+            MONITORINFO info{}; info.cbSize = sizeof(info);
+            if (GetMonitorInfoW(MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST), &info)) {
+                dpi_ = fitted_dpi(HIWORD(wparam), info.rcWork);
+                int width = scale(kWidth), height = scale(kHeight);
+                LONG x = std::clamp(suggested->left, info.rcWork.left, std::max(info.rcWork.left, info.rcWork.right - width));
+                LONG y = std::clamp(suggested->top, info.rcWork.top, std::max(info.rcWork.top, info.rcWork.bottom - height));
+                SetWindowPos(window_, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+            } else {
+                dpi_ = HIWORD(wparam) ? HIWORD(wparam) : 96;
+                SetWindowPos(window_, nullptr, suggested->left, suggested->top, scale(kWidth), scale(kHeight),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            refresh(); return 0;
+        }
+        case WM_CLOSE: ShowWindow(window_, SW_HIDE); capturing_hotkey_ = false; return 0;
+        case WM_NCDESTROY: {
+            HWND old = window_; window_ = nullptr;
+            SetWindowLongPtrW(old, GWLP_USERDATA, 0);
+            return DefWindowProcW(old, message, wparam, lparam);
+        }
+    }
+    return DefWindowProcW(window_, message, wparam, lparam);
+}
+}  // namespace ct

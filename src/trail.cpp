@@ -1,0 +1,194 @@
+#include "trail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace ct {
+namespace {
+constexpr std::size_t kMaxPoints = 2048;
+constexpr std::size_t kMaxParticles = 768;
+constexpr std::size_t kMaxCenters = 30000;
+
+Vec2 vec_add(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
+Vec2 sub(Vec2 a, Vec2 b) { return {a.x - b.x, a.y - b.y}; }
+Vec2 mul(Vec2 a, float s) { return {a.x * s, a.y * s}; }
+float length(Vec2 a) { return std::sqrt(a.x * a.x + a.y * a.y); }
+float unit(float value) { return std::clamp(value, 0.0f, 1.0f); }
+float mix(float a, float b, float t) { return a + (b - a) * t; }
+Vec2 mix(Vec2 a, Vec2 b, float t) { return vec_add(a, mul(sub(b, a), t)); }
+float speed_scale(float speed) { return unit(speed / 1100.0f); }
+
+void triangle(std::vector<Vertex>& out, const Vertex& a, const Vertex& b, const Vertex& c) {
+    out.push_back(a); out.push_back(b); out.push_back(c);
+}
+void quad(std::vector<Vertex>& out, const Vertex& a, const Vertex& b, const Vertex& c, const Vertex& d) {
+    triangle(out, a, b, c); triangle(out, c, b, d);
+}
+}  // namespace
+
+Vec2 catmull_rom(Vec2 p0, Vec2 p1, Vec2 p2, Vec2 p3, float t) {
+    const float t2 = t * t, t3 = t2 * t;
+    auto component = [=](float a, float b, float c, float d) {
+        return 0.5f * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 +
+                       (-a + 3 * b - 3 * c + d) * t3);
+    };
+    return {component(p0.x, p1.x, p2.x, p3.x), component(p0.y, p1.y, p2.y, p3.y)};
+}
+
+float TrailModel::random_unit() {
+    random_ ^= random_ << 13;
+    random_ ^= random_ >> 17;
+    random_ ^= random_ << 5;
+    return static_cast<float>(random_ & 0x00ffffffu) / 16777215.0f;
+}
+
+void TrailModel::clear() {
+    points_.clear(); particles_.clear(); emission_ = 0;
+}
+
+void TrailModel::emit(Vec2 from, Vec2 to, double time, float speed, const Config& config) {
+    if (config.mode == TrailMode::Ribbon) { emission_ = 0; return; }
+    Vec2 delta = sub(to, from);
+    float distance = length(delta);
+    if (distance < 0.001f) return;
+    const float scale = speed_scale(speed);
+    // A constant spatial density makes particles per second proportional to
+    // cursor speed, and naturally emits nothing while stationary.
+    emission_ += distance * (config.mode == TrailMode::Sparks ? 0.10f : 0.065f);
+    const int count = std::min(24, static_cast<int>(emission_));
+    // Do not retain an unbounded backlog after an exceptionally long movement.
+    emission_ = std::min(emission_ - count, 1.0f);
+    Vec2 direction = mul(delta, 1.0f / distance);
+    for (int i = 0; i < count && particles_.size() < kMaxParticles; ++i) {
+        const float t = (i + random_unit()) / std::max(1, count);
+        const float backward = 15.0f + std::min(speed, 1600.0f) * 0.07f;
+        Vec2 velocity{-direction.x * backward + (random_unit() - 0.5f) * 75.0f,
+                      -direction.y * backward + (random_unit() - 0.5f) * 75.0f - 20.0f};
+        float life_scale = 0.55f + random_unit() * 0.45f;
+        float size_scale = (0.25f + random_unit() * 0.32f) * scale;
+        particles_.push_back({mix(from, to, t), velocity, time, life_scale, size_scale, 0.55f + random_unit() * 0.45f});
+    }
+}
+
+void TrailModel::add(TrailSample sample, const Config& config) {
+    if (!std::isfinite(sample.position.x) || !std::isfinite(sample.position.y) || !std::isfinite(sample.seconds)) return;
+    if (points_.empty()) {
+        points_.push_back({sample.position, sample.seconds, 0, true});
+        return;
+    }
+    Point previous = points_.back();
+    double dt = sample.seconds - previous.time;
+    if (dt <= 0) return;
+    float distance = length(sub(sample.position, previous.pos));
+    if (distance < 0.01f) return;
+    // A large cursor warp is not a physical flick and should not draw across the desktop.
+    if (distance > 4096.0f) {
+        points_.push_back({sample.position, sample.seconds, 0, true});
+        emission_ = 0;
+    } else {
+        // A fresh stroke after a pause begins at the last known cursor position without
+        // connecting to the old, still-fading stroke.
+        if (dt > 0.10) {
+            previous = {previous.pos, sample.seconds - std::min(1.0 / 120.0, dt / 2), 0, true};
+            points_.push_back(previous);
+            dt = sample.seconds - previous.time;
+            emission_ = 0;
+        }
+        const float instantaneous = std::min(6000.0f, distance / static_cast<float>(std::max(dt, 0.0001)));
+        const float smoothed = std::min(6000.0f, previous.speed * 0.25f + instantaneous * 0.75f);
+        points_.push_back({sample.position, sample.seconds, smoothed, false});
+        emit(previous.pos, sample.position, sample.seconds, smoothed, config);
+    }
+    while (points_.size() > kMaxPoints) points_.pop_front();
+}
+
+void TrailModel::update(double now, const Config& config) {
+    const double lifetime = std::clamp(config.fade_duration_ms, 100, 1500) / 1000.0;
+    while (!points_.empty() && now - points_.front().time >= lifetime) points_.pop_front();
+    particles_.erase(std::remove_if(particles_.begin(), particles_.end(), [=](const Particle& p) {
+        return now - p.born >= lifetime * p.life_scale;
+    }), particles_.end());
+}
+
+void TrailModel::build(double now, const Config& config, DesktopBounds bounds, std::vector<Vertex>& out) const {
+    out.clear();
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+    const float lifetime = static_cast<float>(std::clamp(config.fade_duration_ms, 100, 1500)) / 1000.0f;
+    const float thickness = std::clamp(config.max_thickness_px, 2.0f, 32.0f);
+    const float glow = std::clamp(config.glow_intensity, 0.0f, 2.0f);
+
+    if (config.mode != TrailMode::Sparks && points_.size() >= 2) {
+        struct Center { Vec2 pos; float radius, opacity; bool start; };
+        std::vector<Center> centers;
+        centers.reserve(std::min(kMaxCenters, points_.size() * 4));
+        for (std::size_t i = 0; i + 1 < points_.size() && centers.size() < kMaxCenters; ++i) {
+            const Point& p1 = points_[i];
+            const Point& p2 = points_[i + 1];
+            if (p2.break_before) continue;
+            const Point& p0 = (i > 0 && !p1.break_before) ? points_[i - 1] : p1;
+            const Point& p3 = (i + 2 < points_.size() && !points_[i + 2].break_before) ? points_[i + 2] : p2;
+            const int steps = std::clamp(static_cast<int>(std::ceil(length(sub(p2.pos, p1.pos)) / 3.0f)), 1, 512);
+            bool new_stroke = centers.empty() || p1.break_before;
+            for (int step = new_stroke ? 0 : 1; step <= steps && centers.size() < kMaxCenters; ++step) {
+                float t = static_cast<float>(step) / steps;
+                double time = p1.time + (p2.time - p1.time) * t;
+                float age = static_cast<float>(std::max(0.0, now - time));
+                float fade = std::pow(unit(1.0f - age / lifetime), 1.35f);
+                float velocity = speed_scale(mix(p1.speed, p2.speed, t));
+                float tip = 1.0f;
+                if (i + 2 == points_.size()) {
+                    float stationary = unit(1.0f - static_cast<float>(std::max(0.0, now - p2.time)) / 0.09f);
+                    tip = mix(1.0f, stationary, t);
+                }
+                float radius = thickness * 0.5f * velocity * fade * tip * (1.0f + 2.2f * glow);
+                float opacity = fade * std::sqrt(velocity) * tip;
+                centers.push_back({catmull_rom(p0.pos, p1.pos, p2.pos, p3.pos, t), radius, opacity,
+                                   new_stroke && step == 0});
+            }
+        }
+        for (std::size_t i = 1; i < centers.size(); ++i) {
+            const Center& a = centers[i - 1];
+            const Center& b = centers[i];
+            if (b.start || (a.opacity <= 0.0001f && b.opacity <= 0.0001f)) continue;
+            auto normal_at = [&](std::size_t index) {
+                Vec2 before = (index > 0 && !centers[index].start) ? centers[index - 1].pos : centers[index].pos;
+                Vec2 after = (index + 1 < centers.size() && !centers[index + 1].start) ? centers[index + 1].pos : centers[index].pos;
+                Vec2 tangent = sub(after, before);
+                float size = length(tangent);
+                if (size < 0.0001f) return Vec2{0, 1};
+                return Vec2{-tangent.y / size, tangent.x / size};
+            };
+            Vec2 na = mul(normal_at(i - 1), a.radius);
+            Vec2 nb = mul(normal_at(i), b.radius);
+            auto vert = [&](Vec2 pos, float v, float opacity) {
+                return Vertex{pos.x - bounds.x, pos.y - bounds.y, 0, v, opacity, 0};
+            };
+            quad(out, vert(vec_add(a.pos, na), -1, a.opacity), vert(sub(a.pos, na), 1, a.opacity),
+                 vert(vec_add(b.pos, nb), -1, b.opacity), vert(sub(b.pos, nb), 1, b.opacity));
+        }
+    }
+    if (config.mode != TrailMode::Ribbon) {
+        // Analytic drag and gravity: the result is independent of frame rate.
+        constexpr float drag = 3.2f, gravity = 90.0f;
+        for (const Particle& p : particles_) {
+            float age = static_cast<float>(std::max(0.0, now - p.born));
+            float life = lifetime * p.life_scale;
+            if (age >= life || life <= 0) continue;
+            float travel = (1.0f - std::exp(-drag * age)) / drag;
+            Vec2 center = vec_add(p.origin, mul(p.velocity, travel));
+            center.y += gravity * (age / drag - travel / drag);
+            float fade = unit(1.0f - age / life);
+            float opacity = p.brightness * fade * fade;
+            float radius = thickness * p.size_scale * (1.0f + glow * 1.5f) * (0.45f + fade * 0.55f);
+            center.x -= bounds.x; center.y -= bounds.y;
+            auto vert = [&](float x, float y, float u, float v) { return Vertex{x, y, u, v, opacity, 1}; };
+            quad(out, vert(center.x - radius, center.y - radius, -1, -1),
+                 vert(center.x + radius, center.y - radius, 1, -1),
+                 vert(center.x - radius, center.y + radius, -1, 1),
+                 vert(center.x + radius, center.y + radius, 1, 1));
+        }
+    }
+}
+
+}  // namespace ct
