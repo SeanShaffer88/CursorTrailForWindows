@@ -45,5 +45,16 @@ if(BUILD_TESTING)
     target_include_directories(cursortrail_shader_tests PRIVATE src)
     target_link_libraries(cursortrail_shader_tests PRIVATE ${CURSORTRAIL_SHADER_COMPILER})
     add_test(NAME cursortrail_hlsl COMMAND cursortrail_shader_tests)
+
+    add_executable(cursortrail_package_tests tests/package_tests.cpp)
+    target_link_libraries(cursortrail_package_tests PRIVATE cursortrail_core)
+    if(MINGW)
+      target_link_options(cursortrail_package_tests PRIVATE -municode)
+    endif()
+    add_dependencies(cursortrail_package_tests CursorTrail)
+    add_test(NAME cursortrail_package COMMAND cursortrail_package_tests
+      "$<TARGET_FILE:CursorTrail>" "${CMAKE_CURRENT_SOURCE_DIR}/release/config.json")
+    add_test(NAME cursortrail_cross_release_package COMMAND cursortrail_package_tests
+      "${CMAKE_CURRENT_SOURCE_DIR}/release/CursorTrail.exe" "${CMAKE_CURRENT_SOURCE_DIR}/release/config.json")
   endif()
 endif()

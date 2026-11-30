@@ -19,7 +19,14 @@ jobs:
           set "build_status=%ERRORLEVEL%"
           type build\msvc-build.log
           exit /b %build_status%
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Run Windows tests
+        id: windows_tests
+        shell: cmd
+        run: |
+          ctest --test-dir build -C Release --output-on-failure > build\ctest.log 2>&1
+          set "test_status=%ERRORLEVEL%"
+          type build\ctest.log
+          exit /b %test_status%
       - name: Verify standalone MSVC build
         id: native_build
         shell: cmd
@@ -30,18 +37,25 @@ jobs:
           if errorlevel 1 exit /b 1
           call build.cmd > build\build-cmd.log 2>&1
           set "build_status=%ERRORLEVEL%"
+          if not "%build_status%"=="0" (
+            type build\build-cmd.log
+            exit /b %build_status%
+          )
+          build\Release\cursortrail_package_tests.exe build\CursorTrail.exe release\config.json >> build\build-cmd.log 2>&1
+          set "build_status=%ERRORLEVEL%"
           type build\build-cmd.log
           exit /b %build_status%
-      - name: Annotate MSVC build errors
-        if: failure() && (steps.cmake_build.outcome == 'failure' || steps.native_build.outcome == 'failure')
+      - name: Annotate Windows failures
+        if: failure() && (steps.cmake_build.outcome == 'failure' || steps.windows_tests.outcome == 'failure' || steps.native_build.outcome == 'failure')
         shell: pwsh
         run: |
-          $log = if ('${{ steps.native_build.outcome }}' -eq 'failure') { 'build/build-cmd.log' } else { 'build/msvc-build.log' }
+          $testFailed = '${{ steps.windows_tests.outcome }}' -eq 'failure'
+          $log = if ($testFailed) { 'build/ctest.log' } elseif ('${{ steps.native_build.outcome }}' -eq 'failure') { 'build/build-cmd.log' } else { 'build/msvc-build.log' }
           if (Test-Path $log) {
             $errors = @(Select-String -Path $log -Pattern '(?i)\berror\b|fatal|failed')
-            $lines = if ($errors.Count) { $errors | Select-Object -Last 30 | ForEach-Object { $_.Line } } else { Get-Content $log -Tail 40 }
+            $lines = if ($testFailed) { Get-Content $log -Tail 80 } elseif ($errors.Count) { $errors | Select-Object -Last 30 | ForEach-Object { $_.Line } } else { Get-Content $log -Tail 40 }
             $message = ($lines -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-            Write-Output "::error title=MSVC build failed::$message"
+            Write-Output "::error title=Windows build or test failed::$message"
           } else {
             Write-Output '::error::MSVC environment setup failed before the build log was created.'
           }
@@ -51,7 +65,7 @@ jobs:
           New-Item -ItemType Directory -Force build/package | Out-Null
           Copy-Item build/Release/CursorTrail.exe build/package/CursorTrail.exe
           Copy-Item release/config.json build/package/config.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: CursorTrail-windows-x64
           path: build/package/

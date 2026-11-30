@@ -74,7 +74,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-`.github/workflows/build.yml` defines Windows x64 and Linux build/test jobs. The Windows job builds with MSVC using both CMake and `build.cmd`, runs the portable tests and compiles both HLSL shaders with the system shader compiler, then uploads a portable artifact containing the executable and adjacent `config.json`. These automated checks do not test actual desktop composition.
+`.github/workflows/build.yml` defines Windows x64 and Linux build/test jobs. The Windows job builds with MSVC using both CMake and `build.cmd`, runs the portable tests and compiles both HLSL shaders with the system shader compiler. It also checks the x64 GUI executables' embedded icon and DPI manifest and validates the default configuration, then uploads a portable artifact containing the executable and adjacent `config.json`. These automated checks do not test actual desktop composition.
 
 ## How it works and limitations
 
