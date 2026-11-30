@@ -76,6 +76,10 @@ ctest --test-dir build --output-on-failure
 
 `.github/workflows/build.yml` defines Windows x64 and Linux build/test jobs. The Windows job builds with MSVC using both CMake and `build.cmd`, runs the portable tests and compiles both HLSL shaders with the system shader compiler. It also checks the x64 GUI executables' embedded icon and DPI manifest and validates the default configuration, then uploads a portable artifact containing the executable and adjacent `config.json`. These automated checks do not test actual desktop composition.
 
+### Preparing release assets
+
+Create a GitHub **draft** release whose `vX.Y.Z` tag matches the CMake project version and whose target is the exact full commit SHA. Dispatch the **Build and test** workflow on that commit's branch with `release_tag` set to the same tag. After both test jobs pass, it validates the draft target and uploads the checked-in cross-build, default configuration, portable ZIP, and SHA-256 checksums. It does not publish the release; review the draft and publish it separately.
+
 ## How it works and limitations
 
 * The no-activate, tool-window overlay spans the virtual desktop, including monitors with negative screen coordinates. Layered/transparent window styles make it click-through. Display and DPI changes reposition it and resize its GPU buffers; the topmost position is periodically reasserted without activation.

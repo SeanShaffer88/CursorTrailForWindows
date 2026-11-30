@@ -3,6 +3,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional vX.Y.Z tag of a draft release to receive portable assets
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -77,3 +82,37 @@ jobs:
       - run: cmake -S . -B build -DBUILD_TESTING=ON
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
+  release-assets:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    needs: [windows, core-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Package and upload to the matching draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a vX.Y.Z tag.' >&2; exit 1; }
+          version=$(sed -n 's/^project(CursorTrail VERSION \([0-9.]*\) LANGUAGES CXX)$/\1/p' CMakeLists.txt)
+          [[ "$TAG" == "v$version" ]] || { echo 'The tag must match the project version.' >&2; exit 1; }
+          release=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish)
+          [[ $(jq -r '.isDraft' <<< "$release") == true ]] || { echo 'The release must be a draft.' >&2; exit 1; }
+          [[ $(jq -r '.targetCommitish' <<< "$release") == "$GITHUB_SHA" ]] || { echo 'Draft target must be this exact commit SHA.' >&2; exit 1; }
+          package="CursorTrail-${TAG}-windows-x64.zip"
+          stage="$RUNNER_TEMP/cursortrail-release"
+          mkdir -p "$stage"
+          cp release/CursorTrail.exe release/config.json README.md LICENSE "$stage/"
+          (
+            cd "$stage"
+            zip -q -X "$package" CursorTrail.exe config.json README.md LICENSE
+            unzip -t -q "$package"
+            sha256sum "$package" CursorTrail.exe config.json > SHA256SUMS.txt
+            sha256sum --check SHA256SUMS.txt
+            while IFS= read -r line; do echo "::notice title=SHA256::$line"; done < SHA256SUMS.txt
+          )
+          gh release upload "$TAG" "$stage/$package" "$stage/CursorTrail.exe" "$stage/config.json" "$stage/SHA256SUMS.txt" --repo "$GITHUB_REPOSITORY" --clobber
