@@ -57,8 +57,10 @@ void configuration() {
     }
     CHECK(ct::parse_config("\xef\xbb\xbf { \"mode\": \"Sparks\" }", parsed, error));
     CHECK(parsed.mode == ct::TrailMode::Sparks);
-    CHECK(ct::parse_config(R"({"future":"\uD83D\uDE00","mode":"Hybrid"})", parsed, error));
-    CHECK(!ct::parse_config(R"({"future":"\uDE00"})", parsed, error));
+    // Ordinary escaped string literals avoid MSVC interpreting surrogate
+    // escapes in raw string literals as invalid universal-character-names.
+    CHECK(ct::parse_config("{\"future\":\"\\uD83D\\uDE00\",\"mode\":\"Hybrid\"}", parsed, error));
+    CHECK(!ct::parse_config("{\"future\":\"\\uDE00\"}", parsed, error));
     CHECK(!ct::parse_config(std::string(1024 * 1024 + 1, ' '), parsed, error));
     for (int i = 0; i < 5; ++i) {
         ct::Config p;
