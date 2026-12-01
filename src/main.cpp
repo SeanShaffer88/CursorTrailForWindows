@@ -216,7 +216,8 @@ bool App::change_hotkey(Hotkey hotkey, std::wstring& error) {
 }
 void App::restore_defaults() {
     if (MessageBoxW(owner_, L"Restore the default trail, accessibility, and shortcut settings?\n\n"
-                            L"This enables the trail, glow, and sparks. Launch with Windows is not changed.",
+                            L"This enables the subtle ribbon and turns off glow, sparks, and click rings. "
+                            L"Launch with Windows is not changed.",
                     L"CursorTrail", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return;
     Config defaults;
     std::wstring error;

@@ -63,10 +63,27 @@ int main() {
         HWND window = lookup.result;
         if (!window) { std::cerr << "Could not find settings window.\n"; settings.destroy(); DestroyWindow(owner); return 1; }
 
-        // Reach the length slider from the initial, unfocused state.
-        for (int i = 0; i < 8; ++i) key(window, VK_TAB);
+        // The initial profile is subtle. Selecting Sparks does not silently
+        // override that preference, and its focused description explains why.
+        CHECK(delegate.config.mode == ct::TrailMode::Ribbon && delegate.config.max_trail_length_px == 300);
+        CHECK(!delegate.config.glow_enabled && !delegate.config.sparks_enabled && delegate.config.speed_sensitivity == 0);
+        key(window, VK_TAB); key(window, VK_RIGHT);
         wchar_t title[512]{}; GetWindowTextW(window, title, static_cast<int>(std::size(title)));
-        CHECK(std::wstring(title).find(L"Maximum trail length 1200") != std::wstring::npos);
+        CHECK(delegate.config.mode == ct::TrailMode::Sparks && !delegate.config.sparks_enabled);
+        CHECK(std::wstring(title).find(L"Sparks are off") != std::wstring::npos);
+        key(window, VK_LEFT); // return to Ribbon
+        for (int i = 0; i < 3; ++i) key(window, VK_TAB); // Styles and motion
+        key(window, VK_RETURN);
+        for (int i = 0; i < 7; ++i) key(window, VK_TAB); // Sparkle
+        GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+        CHECK(std::wstring(title).find(L"Sparks are off") != std::wstring::npos);
+        key(window, VK_RETURN); CHECK(delegate.config.mode == ct::TrailMode::Sparkle && !delegate.config.sparks_enabled);
+        key(window, VK_ESCAPE); // return to the main page
+        click(window, 80, 128); // Ribbon
+        // Reach the length slider from the first focused control.
+        for (int i = 0; i < 7; ++i) key(window, VK_TAB);
+        GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+        CHECK(std::wstring(title).find(L"Maximum trail length 300") != std::wstring::npos);
         key(window, VK_HOME); CHECK(delegate.config.max_trail_length_px == ct::kMinTrailLengthPx);
         key(window, VK_RIGHT); CHECK(delegate.config.max_trail_length_px == 200);
         key(window, VK_END); CHECK(delegate.config.max_trail_length_px == ct::kMaxTrailLengthPx);
@@ -78,27 +95,38 @@ int main() {
         key(window, VK_TAB); key(window, VK_HOME); key(window, VK_TAB); key(window, VK_RETURN); // blue 0, done
         CHECK(delegate.config.primary == (ct::Color{0, 255, 0}));
         key(window, VK_TAB); key(window, VK_TAB); key(window, VK_SPACE); // core, glow
-        CHECK(!delegate.config.glow_enabled);
-        key(window, VK_TAB); key(window, VK_SPACE); CHECK(!delegate.config.sparks_enabled);
-        key(window, VK_TAB); key(window, VK_RETURN); // Reduced effects
+        CHECK(delegate.config.glow_enabled);
+        key(window, VK_TAB); key(window, VK_SPACE); CHECK(delegate.config.sparks_enabled);
+        key(window, VK_TAB); key(window, VK_RETURN); // Subtle
         CHECK(delegate.config.mode == ct::TrailMode::Ribbon && delegate.config.fade_duration_ms == 150);
         CHECK(delegate.config.max_trail_length_px == 300 && delegate.config.max_thickness_px == 4);
         CHECK(!delegate.config.glow_enabled && !delegate.config.sparks_enabled);
+        key(window, VK_TAB); // Expressive is reachable and announces its effects.
+        GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+        CHECK(std::wstring(title).find(L"Expressive preset") != std::wstring::npos);
+        key(window, VK_RETURN);
+        CHECK(delegate.config.mode == ct::TrailMode::Hybrid && delegate.config.speed_sensitivity == 1);
+        CHECK(delegate.config.glow_enabled && delegate.config.sparks_enabled && !delegate.config.pulse_rings_enabled);
+        CHECK(delegate.config.primary == (ct::Color{0, 255, 0})); // keeps chosen colors
         key(window, VK_TAB); key(window, VK_SPACE); CHECK(!delegate.config.idle_fps_sleep);
         key(window, VK_TAB); key(window, VK_RETURN); CHECK(settings.capturing_hotkey());
         key(window, VK_UP); CHECK(settings.capturing_hotkey()); // arrows are not valid hotkeys
         key(window, VK_ESCAPE); CHECK(!settings.capturing_hotkey());
         key(window, VK_TAB); key(window, VK_SPACE); CHECK(!delegate.config.enabled);
         key(window, VK_TAB); key(window, VK_RETURN); CHECK(delegate.restores == 1 && delegate.config.enabled);
-        CHECK(delegate.config.glow_enabled && delegate.config.sparks_enabled);
+        CHECK(delegate.config.mode == ct::TrailMode::Ribbon && delegate.config.max_trail_length_px == 300);
+        CHECK(!delegate.config.glow_enabled && !delegate.config.sparks_enabled && !delegate.config.pulse_rings_enabled);
         key(window, VK_TAB); key(window, VK_RETURN); CHECK(!IsWindowVisible(window));
 
         // Reopening starts a fresh keyboard traversal; mouse hit targets use the
-        // same DPI-scaled layout as painting, including the new effect controls.
+        // same DPI-scaled layout as painting, including both quick profiles.
         CHECK(settings.show());
-        click(window, 347, 575); CHECK(!delegate.config.glow_enabled && !delegate.config.sparks_enabled);
-        click(window, 85, 575); CHECK(delegate.config.glow_enabled);
-        click(window, 210, 575); CHECK(delegate.config.sparks_enabled);
+        click(window, 360, 575); CHECK(delegate.config.glow_enabled && delegate.config.sparks_enabled);
+        CHECK(delegate.config.mode == ct::TrailMode::Hybrid && delegate.config.max_trail_length_px == 1200);
+        click(window, 260, 575); CHECK(!delegate.config.glow_enabled && !delegate.config.sparks_enabled);
+        CHECK(delegate.config.mode == ct::TrailMode::Ribbon && delegate.config.speed_sensitivity == 0);
+        click(window, 70, 575); CHECK(delegate.config.glow_enabled);
+        click(window, 165, 575); CHECK(delegate.config.sparks_enabled);
         click(window, 410, 388); CHECK(delegate.config.max_trail_length_px == ct::kMaxTrailLengthPx);
         click(window, 320, 90); // styles and motion
         click(window, 120, 322); CHECK(delegate.config.mode == ct::TrailMode::None);

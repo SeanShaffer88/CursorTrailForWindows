@@ -34,7 +34,14 @@ public:
     std::size_t particle_count() const { return particles_.size(); }
     std::size_t pulse_count() const { return rings_.size(); }
 private:
-    struct Point { Vec2 pos; double time; float speed; bool break_before; double path_distance; };
+    struct Point {
+        Vec2 pos;
+        double time;
+        float speed;
+        bool break_before;
+        double path_distance;
+        double stroke_start_distance;
+    };
     struct Particle { Vec2 origin, velocity; double born; float life_scale, size_scale, brightness; double path_distance; };
     struct Ring { Vec2 center; double born; };
     std::deque<Point> points_;
