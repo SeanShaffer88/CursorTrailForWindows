@@ -2,6 +2,16 @@
 
 A portable, system-wide cursor trail for Windows 11 x64, inspired by the World of Warcraft addon. It uses Raw Input, Direct3D 11 and DirectComposition rather than an injected game overlay. It has no network code, telemetry, installer, registry settings, or files under `%AppData%`.
 
+## Screenshots
+
+**Settings panel**
+
+![CursorTrail settings panel with trail modes, appearance controls, idle sleep, and global shortcut](assets/screenshots/settings.jpg)
+
+**Cursor trail in action**
+
+![Glowing red cursor trail over Windows File Explorer](assets/screenshots/trail.jpg)
+
 ## Run
 
 1. Put [`CursorTrail.exe`](release/CursorTrail.exe) in a **writable folder** and run it. The executable is unsigned; Windows may display a SmartScreen warning.
