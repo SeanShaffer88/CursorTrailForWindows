@@ -37,14 +37,36 @@ void configuration() {
     CHECK(ct::parse_color("#fB4934") == std::optional<ct::Color>(defaults.primary));
     CHECK(!ct::parse_color("#FFF"));
     CHECK(!ct::parse_color("#GG4934"));
+    CHECK(defaults.mode == ct::TrailMode::Ribbon && defaults.fade_duration_ms == 150);
+    CHECK(defaults.max_thickness_px == 4 && defaults.max_trail_length_px == 300 && defaults.speed_sensitivity == 0);
+    CHECK(!defaults.glow_enabled && !defaults.sparks_enabled && !defaults.pulse_rings_enabled);
+    CHECK(defaults.enabled && defaults.idle_fps_sleep && defaults.toggle_hotkey == "Ctrl+Alt+T");
+    CHECK(ct::serialize_config(defaults).find("\"config_version\": 2") != std::string::npos);
     CHECK(ct::parse_config(ct::serialize_config(defaults), parsed, error));
     CHECK(same_config(defaults, parsed));
+
+    // Unversioned and v1 files use the old defaults, including omitted fields;
+    // v2 partial files explicitly use the new first-run profile.
+    ct::Config legacy = defaults;
+    legacy.mode = ct::TrailMode::Hybrid; legacy.fade_duration_ms = 350; legacy.max_thickness_px = 12;
+    legacy.max_trail_length_px = 1200; legacy.speed_sensitivity = 1;
+    legacy.glow_enabled = true; legacy.sparks_enabled = true;
     CHECK(ct::parse_config("{}", parsed, error));
+    CHECK(same_config(legacy, parsed));
+    CHECK(ct::parse_config(R"({"config_version":1})", parsed, error));
+    CHECK(same_config(legacy, parsed));
+    CHECK(ct::parse_config(R"({"config_version":2})", parsed, error));
     CHECK(same_config(defaults, parsed));
-    // Old and partial configurations inherit every omitted field's default.
-    CHECK(ct::parse_config(R"({"mode":"Ribbon","glow_enabled":false})", parsed, error));
-    ct::Config partial = defaults; partial.mode = ct::TrailMode::Ribbon; partial.glow_enabled = false;
+    CHECK(ct::parse_config(R"({"config_version":2,"mode":"Dotted","enabled":false})", parsed, error));
+    ct::Config partial = defaults; partial.mode = ct::TrailMode::Dotted; partial.enabled = false;
     CHECK(same_config(partial, parsed));
+    CHECK(ct::parse_config(R"({"mode":"Ribbon","glow_enabled":false})", parsed, error));
+    partial = legacy; partial.mode = ct::TrailMode::Ribbon; partial.glow_enabled = false;
+    CHECK(same_config(partial, parsed));
+    CHECK(ct::parse_config(ct::serialize_config(partial), parsed, error));
+    CHECK(same_config(partial, parsed)); // Saving migrates the effective settings, not the defaults.
+    CHECK(ct::parse_config(R"({"mode":"Hybrid","primary_color":"#FB4934","core_color":"#FFF5E4","fade_duration_ms":350,"max_thickness_px":12,"glow_intensity":1.2,"max_trail_length_px":1200,"particle_size_px":6,"particle_spacing_px":16,"speed_sensitivity":1,"glow_enabled":true,"sparks_enabled":true,"pulse_rings_enabled":false,"idle_fps_sleep":true,"enabled":true,"toggle_hotkey":"Ctrl+Alt+T"})", parsed, error));
+    CHECK(same_config(legacy, parsed));
     CHECK(ct::parse_config(R"({"fade_duration_ms":100,"max_thickness_px":2,"glow_intensity":0,"max_trail_length_px":100,"sparks_enabled":false})", parsed, error));
     CHECK(parsed.fade_duration_ms == 100 && parsed.max_thickness_px == 2 && parsed.glow_intensity == 0);
     CHECK(parsed.max_trail_length_px == ct::kMinTrailLengthPx && !parsed.sparks_enabled);
@@ -66,6 +88,8 @@ void configuration() {
     CHECK(!parsed.idle_fps_sleep && !parsed.enabled && parsed.toggle_hotkey == "Ctrl+Alt+F12");
     const char* invalid[] = {
         "", "[]", "{", "{\"mode\":\"laser\"}", "{\"mode\":null}",
+        "{\"config_version\":0}", "{\"config_version\":3}", "{\"config_version\":1.5}",
+        "{\"config_version\":true}", "{\"config_version\":null}", "{\"config_version\":\"2\"}",
         "{\"fade_duration_ms\":99}", "{\"fade_duration_ms\":1501}", "{\"fade_duration_ms\":350.5}",
         "{\"max_thickness_px\":1.9}", "{\"max_thickness_px\":32.1}",
         "{\"glow_intensity\":2.1}", "{\"glow_intensity\":-0.1}",
@@ -107,15 +131,43 @@ void configuration() {
     }
     ct::apply_preset(parsed, ct::Preset::FrostRibbon);
     CHECK(parsed.mode == ct::TrailMode::Ribbon && parsed.primary == (ct::Color{131, 211, 255}));
-    ct::Config reduced; reduced.enabled = false; reduced.toggle_hotkey = "Shift+F5"; reduced.pulse_rings_enabled = true;
-    const auto color = reduced.primary;
+    ct::Config reduced = legacy;
     ct::apply_preset(reduced, ct::Preset::ReducedEffects);
-    CHECK(reduced.mode == ct::TrailMode::Ribbon && !reduced.glow_enabled && !reduced.sparks_enabled);
-    CHECK(!reduced.pulse_rings_enabled && reduced.speed_sensitivity == 0);
-    CHECK(reduced.fade_duration_ms == 150 && reduced.max_trail_length_px == 300);
-    CHECK(!reduced.enabled && reduced.toggle_hotkey == "Shift+F5" && reduced.primary == color);
-    CHECK(ct::parse_config(ct::serialize_config(reduced), parsed, error));
-    CHECK(same_config(reduced, parsed));
+    CHECK(same_config(reduced, defaults)); // Fresh install and Subtle agree on the profile.
+    ct::Config expressive = defaults;
+    expressive.primary = {1, 2, 3}; expressive.core = {4, 5, 6}; expressive.enabled = false;
+    expressive.idle_fps_sleep = false; expressive.toggle_hotkey = "Shift+F5"; expressive.pulse_rings_enabled = true;
+    expressive.particle_size_px = 17; expressive.particle_spacing_px = 33;
+    ct::apply_preset(expressive, ct::Preset::Expressive);
+    CHECK(expressive.mode == ct::TrailMode::Hybrid && expressive.glow_enabled && expressive.sparks_enabled);
+    CHECK(expressive.fade_duration_ms == 350 && expressive.max_thickness_px == 12 && expressive.glow_intensity == 1.2f);
+    CHECK(expressive.max_trail_length_px == 1200 && expressive.speed_sensitivity == 1);
+    CHECK(expressive.primary == (ct::Color{1, 2, 3}) && expressive.core == (ct::Color{4, 5, 6}));
+    CHECK(!expressive.enabled && !expressive.idle_fps_sleep && expressive.toggle_hotkey == "Shift+F5");
+    CHECK(expressive.pulse_rings_enabled && expressive.particle_size_px == 17 && expressive.particle_spacing_px == 33);
+    CHECK(ct::parse_config(ct::serialize_config(expressive), parsed, error));
+    CHECK(same_config(expressive, parsed));
+    ct::apply_preset(expressive, ct::Preset::ReducedEffects);
+    CHECK(expressive.mode == ct::TrailMode::Ribbon && !expressive.glow_enabled && !expressive.sparks_enabled);
+    CHECK(!expressive.pulse_rings_enabled && expressive.speed_sensitivity == 0);
+    CHECK(expressive.fade_duration_ms == 150 && expressive.max_thickness_px == 4 && expressive.max_trail_length_px == 300);
+    CHECK(!expressive.enabled && !expressive.idle_fps_sleep && expressive.toggle_hotkey == "Shift+F5");
+    CHECK(expressive.primary == (ct::Color{1, 2, 3}) && expressive.core == (ct::Color{4, 5, 6}));
+    CHECK(ct::parse_config(ct::serialize_config(expressive), parsed, error));
+    CHECK(same_config(expressive, parsed));
+}
+void first_run_trail() {
+    const ct::Config c;
+    ct::TrailModel trail;
+    trail.add({{100, 100}, 0}, c); trail.add({{200, 100}, 0.01}, c);
+    trail.pulse({200, 100}, 0.01, c);
+    std::vector<ct::Vertex> vertices;
+    trail.build(0.01, c, {0, 0, 1920, 1080}, vertices);
+    CHECK(!vertices.empty() && trail.particle_count() == 0 && trail.pulse_count() == 0);
+    for (const auto& v : vertices) CHECK(v.kind == 0); // ribbon only
+    trail.update(0.161, c);
+    trail.build(0.161, c, {0, 0, 1920, 1080}, vertices);
+    CHECK(vertices.empty() && trail.point_count() == 0);
 }
 void startup_template() {
     CHECK(ct::startup_task_name(L"S-1-5-21-123") == L"CursorTrail-S-1-5-21-123");
@@ -154,6 +206,9 @@ void file_io() {
     ct::Config config, loaded;
     std::string error;
     CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Missing);
+    auto initial = ct::load_config_with_recovery(path, loaded);
+    CHECK(initial.primary.status == ct::LoadStatus::Missing && !initial.used_backup);
+    CHECK(same_config(ct::Config{}, loaded)); // no prior file: use the subtle first-run profile
     CHECK(ct::save_config(path, config, error));
     CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Loaded);
     CHECK(same_config(config, loaded));
@@ -219,6 +274,34 @@ void file_io() {
     CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded && same_config(replacement, backed_up));
     CHECK(!ct::save_config(dir / "missing" / "config.json", config, error));
     CHECK(!error.empty());
+
+    // An existing legacy partial file and its backup must win over fresh
+    // defaults, including when the primary is missing or invalid.
+    const auto legacy_dir = dir / "legacy";
+    std::filesystem::create_directories(legacy_dir);
+    const auto legacy_path = legacy_dir / "config.json";
+    const auto legacy_backup = ct::config_backup_path(legacy_path);
+    { std::ofstream f(legacy_path); f << R"({"mode":"Dotted","enabled":false,"primary_color":"#010203"})"; }
+    ct::Config legacy;
+    auto legacy_result = ct::load_config_with_recovery(legacy_path, legacy);
+    CHECK(legacy_result.primary.status == ct::LoadStatus::Loaded && !legacy_result.used_backup);
+    CHECK(legacy.mode == ct::TrailMode::Dotted && !legacy.enabled && legacy.primary == (ct::Color{1, 2, 3}));
+    CHECK(legacy.glow_enabled && legacy.sparks_enabled && legacy.speed_sensitivity == 1);
+    CHECK(legacy.fade_duration_ms == 350 && legacy.max_thickness_px == 12 && legacy.max_trail_length_px == 1200);
+    CHECK(ct::backup_valid_config(legacy_path, error));
+    std::filesystem::remove(legacy_path);
+    recovered = ct::Config{};
+    legacy_result = ct::load_config_with_recovery(legacy_path, recovered);
+    CHECK(legacy_result.primary.status == ct::LoadStatus::Missing && legacy_result.used_backup);
+    CHECK(same_config(legacy, recovered));
+    CHECK(ct::save_config(legacy_path, recovered, error));
+    CHECK(ct::load_config(legacy_path, loaded).status == ct::LoadStatus::Loaded && same_config(legacy, loaded));
+    CHECK(ct::load_config(legacy_backup, backed_up).status == ct::LoadStatus::Loaded && same_config(legacy, backed_up));
+    { std::ofstream f(legacy_path, std::ios::trunc); f << "{ broken"; }
+    recovered = ct::Config{};
+    legacy_result = ct::load_config_with_recovery(legacy_path, recovered);
+    CHECK(legacy_result.primary.status == ct::LoadStatus::Invalid && legacy_result.used_backup);
+    CHECK(same_config(legacy, recovered));
     std::filesystem::remove_all(dir);
 }
 void ring() {
@@ -296,7 +379,7 @@ void splines_and_trail() {
     CHECK(close(middle.x, 15) && middle.y > 20);
     ct::Config config;
     config.mode = ct::TrailMode::Ribbon;
-    config.fade_duration_ms = 1500;
+    config.fade_duration_ms = 1500; config.speed_sensitivity = 1; config.glow_enabled = true;
     ct::TrailModel trail;
     trail.add({{100, 100}, 0.0}, config);
     trail.add({{300, 100}, 0.02}, config);
@@ -364,7 +447,7 @@ void accessibility_and_length() {
     CHECK(!vertices.empty());
     for (const auto& v : vertices) CHECK(v.x >= 499.9f && v.x <= 600.1f);
 
-    c.max_trail_length_px = 10000;
+    c.max_trail_length_px = 10000; c.glow_enabled = true;
     ct::TrailModel glow;
     glow.add({{100, 100}, 0}, c); glow.add({{200, 100}, 0.01}, c);
     std::vector<ct::Vertex> with_glow, without_glow;
@@ -465,6 +548,7 @@ void trail_styles_and_motion() {
     // Each style emits its intended shader primitive, and ages out to idle.
     for (int i = 0; i < ct::kTrailModeCount; ++i) {
         ct::Config style; style.mode = static_cast<ct::TrailMode>(i); style.fade_duration_ms = 1000;
+        style.sparks_enabled = true;
         ct::TrailModel model;
         model.add({{0, 100}, 0}, style); model.add({{200, 100}, 0.01}, style);
         std::vector<ct::Vertex> v;
@@ -506,7 +590,7 @@ void trail_styles_and_motion() {
 void short_strokes_and_fade_continuity() {
     ct::Config c;
     c.fade_duration_ms = 1000; c.max_trail_length_px = 10000;
-    c.particle_spacing_px = 40; c.speed_sensitivity = 0; c.glow_enabled = false;
+    c.particle_spacing_px = 40; c.speed_sensitivity = 0; c.glow_enabled = false; c.sparks_enabled = true;
     const ct::DesktopBounds bounds{0, 0, 1920, 1080};
     const ct::TrailMode styles[] = {ct::TrailMode::Dotted, ct::TrailMode::Pixel, ct::TrailMode::Sparkle};
     std::vector<ct::Vertex> vertices, faded;
@@ -578,7 +662,7 @@ void short_strokes_and_fade_continuity() {
 void stroke_spacing_and_clipping() {
     ct::Config c;
     c.fade_duration_ms = 1500; c.max_trail_length_px = 10000; c.particle_spacing_px = 20;
-    c.speed_sensitivity = 0; c.glow_enabled = false;
+    c.speed_sensitivity = 0; c.glow_enabled = false; c.sparks_enabled = true;
     const ct::DesktopBounds bounds{0, 0, 1920, 1080};
     std::vector<ct::Vertex> single_vertices, many_vertices;
     auto center_x = [](const std::vector<ct::Vertex>& v, std::size_t i) {
@@ -727,6 +811,7 @@ void pulse_rings() {
 
 void particles() {
     ct::Config c; c.mode = ct::TrailMode::Sparks; c.fade_duration_ms = 1000;
+    c.sparks_enabled = true; c.glow_enabled = true; c.speed_sensitivity = 1; c.max_trail_length_px = 1200;
     ct::Config dense_config = c, sparse_config = c;
     dense_config.particle_spacing_px = 4; sparse_config.particle_spacing_px = 100;
     ct::TrailModel dense, sparse;
@@ -778,7 +863,7 @@ void particles() {
 }
 }  // namespace
 int main() {
-    configuration(); startup_template(); hotkeys(); file_io(); ring(); input_stroke_restart();
+    configuration(); first_run_trail(); startup_template(); hotkeys(); file_io(); ring(); input_stroke_restart();
     splines_and_trail(); accessibility_and_length(); trail_styles_and_motion();
     short_strokes_and_fade_continuity(); stroke_spacing_and_clipping(); packet_rate_spacing_properties();
     pulse_rings(); particles();

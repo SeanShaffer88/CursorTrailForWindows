@@ -233,6 +233,19 @@ std::string quote_json(std::string_view value) {
     return out + '"';
 }
 
+Config legacy_defaults() {
+    // Freeze the v1.1.0 defaults for unversioned/legacy partial files, even if
+    // the first-run profile changes again in the future.
+    Config c;
+    c.mode = TrailMode::Hybrid;
+    c.primary = {251, 73, 52}; c.core = {255, 245, 228};
+    c.fade_duration_ms = 350; c.max_thickness_px = 12; c.glow_intensity = 1.2f;
+    c.max_trail_length_px = 1200; c.particle_size_px = 6; c.particle_spacing_px = 16;
+    c.speed_sensitivity = 1; c.glow_enabled = true; c.sparks_enabled = true; c.pulse_rings_enabled = false;
+    c.idle_fps_sleep = true; c.enabled = true; c.toggle_hotkey = "Ctrl+Alt+T";
+    return c;
+}
+
 }  // namespace
 
 std::string color_hex(Color c) {
@@ -338,6 +351,12 @@ void apply_preset(Config& c, Preset preset) {
             // Keep the user's colors, hotkey, enabled state, and idle preference.
             c.mode = TrailMode::Ribbon; c.glow_enabled = false; c.sparks_enabled = false; c.pulse_rings_enabled = false;
             c.fade_duration_ms = 150; c.max_thickness_px = 4; c.max_trail_length_px = 300; c.speed_sensitivity = 0; break;
+        case Preset::Expressive:
+            // This explicit opt-in re-enables effects but keeps colors, rings,
+            // hotkey, pause state, idle preference, and particle controls.
+            c.mode = TrailMode::Hybrid; c.glow_enabled = true; c.sparks_enabled = true;
+            c.fade_duration_ms = 350; c.max_thickness_px = 12; c.glow_intensity = 1.2f;
+            c.max_trail_length_px = 1200; c.speed_sensitivity = 1; break;
     }
 }
 
@@ -346,10 +365,18 @@ bool parse_config(std::string_view text, Config& out, std::string& error) {
     Json root;
     if (!JsonParser(text).parse(root, error)) return false;
     if (root.type != Json::Type::Object) { error = "the root must be an object"; return false; }
-    Config candidate;
     auto get = [&](const char* name) -> const Json* {
         auto it = root.object.find(name); return it == root.object.end() ? nullptr : &it->second;
     };
+    // Unversioned files are from earlier releases and retain their old defaults
+    // for omitted fields. New files explicitly opt in to the subtle profile.
+    Config candidate = legacy_defaults();
+    if (auto p = get("config_version")) {
+        if (p->type != Json::Type::Number || (p->number != 1 && p->number != kConfigVersion)) {
+            error = "config_version must be 1 or 2"; return false;
+        }
+        if (p->number == kConfigVersion) candidate = Config{};
+    }
     if (auto p = get("mode")) {
         bool found = false;
         if (p->type == Json::Type::String) {
@@ -415,7 +442,8 @@ std::string serialize_config(const Config& c) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(5)
-        << "{\n  \"mode\": " << quote_json(mode_name(c.mode))
+        << "{\n  \"config_version\": " << kConfigVersion
+        << ",\n  \"mode\": " << quote_json(mode_name(c.mode))
         << ",\n  \"primary_color\": " << quote_json(color_hex(c.primary))
         << ",\n  \"core_color\": " << quote_json(color_hex(c.core))
         << ",\n  \"fade_duration_ms\": " << c.fade_duration_ms

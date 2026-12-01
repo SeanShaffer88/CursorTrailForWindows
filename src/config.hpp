@@ -25,27 +25,31 @@ struct Hotkey {
 
 inline constexpr int kMinTrailLengthPx = 100;
 inline constexpr int kMaxTrailLengthPx = 10000;
+inline constexpr int kConfigVersion = 2;
 
+// New installations and Restore defaults use this low-motion profile. Older
+// unversioned files are parsed with their original defaults for compatibility.
 struct Config {
-    TrailMode mode = TrailMode::Hybrid;
+    TrailMode mode = TrailMode::Ribbon;
     Color primary{0xfb, 0x49, 0x34};
     Color core{0xff, 0xf5, 0xe4};
-    int fade_duration_ms = 350;
-    float max_thickness_px = 12.0f;
+    int fade_duration_ms = 150;
+    float max_thickness_px = 4.0f;
     float glow_intensity = 1.2f;
-    int max_trail_length_px = 1200;
+    int max_trail_length_px = 300;
     int particle_size_px = 6;
     int particle_spacing_px = 16;
-    float speed_sensitivity = 1.0f;
-    bool glow_enabled = true;
-    bool sparks_enabled = true;
+    float speed_sensitivity = 0.0f;
+    bool glow_enabled = false;
+    bool sparks_enabled = false;
     bool pulse_rings_enabled = false;
     bool idle_fps_sleep = true;
     bool enabled = true;
     std::string toggle_hotkey = "Ctrl+Alt+T";
 };
 
-enum class Preset { CrimsonArc, ArcaneViolet, FelEmerald, SolarGold, FrostRibbon, ReducedEffects };
+enum class Preset { CrimsonArc, ArcaneViolet, FelEmerald, SolarGold, FrostRibbon, ReducedEffects, Expressive };
+inline constexpr int kPresetCount = static_cast<int>(Preset::Expressive) + 1;
 
 std::string color_hex(Color color);
 std::optional<Color> parse_color(std::string_view text);

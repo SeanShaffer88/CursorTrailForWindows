@@ -111,9 +111,10 @@ int style_index(TrailMode mode) {
     return 0;
 }
 constexpr Box kColorBoxes[2] = {{28, 462, 212, 502}, {228, 462, 412, 502}};
-constexpr Box kGlowToggle = {28, 557, 147, 593};
-constexpr Box kSparksToggle = {155, 557, 274, 593};
-constexpr Box kReduced = {282, 557, 412, 593};
+constexpr Box kGlowToggle = {28, 557, 116, 593};
+constexpr Box kSparksToggle = {121, 557, 210, 593};
+constexpr Box kReduced = {215, 557, 303, 593};
+constexpr Box kExpressive = {308, 557, 412, 593};
 constexpr Box kIdle = {16, 617, 424, 668};
 constexpr Box kShortcut = {16, 676, 424, 728};
 constexpr Box kPause = {16, 738, 143, 782};
@@ -122,7 +123,7 @@ constexpr Box kClose = {296, 738, 424, 782};
 constexpr Box kColorDone = {16, 738, 424, 782};
 enum MainFocus {
     kRibbonFocus, kSparksModeFocus, kHybridFocus, kStylesFocus, kDurationFocus, kThicknessFocus, kIntensityFocus,
-    kLengthFocus, kPrimaryFocus, kCoreFocus, kGlowFocus, kSparksFocus, kReducedFocus, kIdleFocus,
+    kLengthFocus, kPrimaryFocus, kCoreFocus, kGlowFocus, kSparksFocus, kReducedFocus, kExpressiveFocus, kIdleFocus,
     kShortcutFocus, kPauseFocus, kDefaultsFocus, kCloseFocus, kMainFocusCount
 };
 enum StyleFocus {
@@ -208,6 +209,8 @@ void Settings::paint(HDC dc) {
             p.text(kModeButtons[i], names[i], 12, selected ? RGB(255, 204, 190) : kText, FW_SEMIBOLD,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
+        if (!c.sparks_enabled && (c.mode == TrailMode::Sparks || c.mode == TrailMode::Hybrid))
+            p.text({28, 145, 412, 158}, L"Sparks are off. Enable them below or choose Expressive.", 9, kMuted);
         p.round({16, 169, 424, 413}, kSurface, kBorder);
         const wchar_t* labels[] = {L"DURATION", L"THICKNESS", c.glow_enabled ? L"GLOW INTENSITY" : L"GLOW INTENSITY (OFF)", L"MAX TRAIL LENGTH"};
         const float values[] = {(c.fade_duration_ms - 100) / 1400.0f, (c.max_thickness_px - 2.0f) / 30.0f,
@@ -238,7 +241,7 @@ void Settings::paint(HDC dc) {
             p.text({box.l + 40, box.t + 18, box.r - 4, box.b - 2}, widen(color_hex(colors[i])), 11, kText, FW_SEMIBOLD);
         }
         p.round({16, 524, 424, 607}, kSurface, kBorder);
-        p.text({28, 530, 250, 551}, L"ACCESSIBILITY", 10, kMuted, FW_BOLD);
+        p.text({28, 530, 300, 551}, L"EFFECTS & QUICK PRESETS", 10, kMuted, FW_BOLD);
         auto effect_button = [&](Box box, const wchar_t* label, bool enabled, int focus) {
             p.round(box, enabled ? RGB(70, 42, 38) : kRaised,
                     keyboard_focus_ && focus_ == focus ? kText : enabled ? kRed : kBorder, 7);
@@ -246,7 +249,8 @@ void Settings::paint(HDC dc) {
         };
         effect_button(kGlowToggle, c.glow_enabled ? L"Glow: on" : L"Glow: off", c.glow_enabled, kGlowFocus);
         effect_button(kSparksToggle, c.sparks_enabled ? L"Sparks: on" : L"Sparks: off", c.sparks_enabled, kSparksFocus);
-        effect_button(kReduced, L"Reduced effects", false, kReducedFocus);
+        effect_button(kReduced, L"Subtle", false, kReducedFocus);
+        effect_button(kExpressive, L"Expressive", false, kExpressiveFocus);
         p.round(kIdle, kSurface, keyboard_focus_ && focus_ == kIdleFocus ? kRed : kBorder);
         p.text({30, 622, 260, 641}, L"Idle sleep", 12, kText, FW_SEMIBOLD);
         p.text({30, 640, 300, 659}, L"Stop drawing when the trail fades", 10, kMuted);
@@ -300,7 +304,8 @@ void Settings::paint(HDC dc) {
         p.text({40, 582, 305, 601}, L"Independent of the trail style", 10, kMuted);
         p.text({325, 561, 400, 601}, c.pulse_rings_enabled ? L"ON" : L"OFF", 11, kText, FW_BOLD,
                DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        p.text({30, 625, 410, 646}, L"Sparkle and Sparks use the Sparks switch.", 11, kMuted);
+        p.text({30, 625, 410, 646}, c.sparks_enabled ? L"Sparkle and Sparks use the Sparks switch." :
+               L"Sparks are off. Turn them on from the main page.", 11, kMuted);
         p.text({30, 649, 410, 670}, L"Zero speed sensitivity keeps the width steady.", 11, kMuted);
         p.round(kStyleDone, kDeepRed, keyboard_focus_ && focus_ == kStyleDoneFocus ? kText : kRed, 8);
         p.text(kStyleDone, L"DONE", 11, kText, FW_BOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -413,6 +418,7 @@ void Settings::click(int x, int y) {
     if (inside(kGlowToggle, x, y)) { focus_ = kGlowFocus; c.glow_enabled = !c.glow_enabled; apply(c); return; }
     if (inside(kSparksToggle, x, y)) { focus_ = kSparksFocus; c.sparks_enabled = !c.sparks_enabled; apply(c); return; }
     if (inside(kReduced, x, y)) { focus_ = kReducedFocus; apply_preset(c, Preset::ReducedEffects); apply(c); return; }
+    if (inside(kExpressive, x, y)) { focus_ = kExpressiveFocus; apply_preset(c, Preset::Expressive); apply(c); return; }
     if (inside(kIdle, x, y)) { focus_ = kIdleFocus; c.idle_fps_sleep = !c.idle_fps_sleep; apply(c); return; }
     if (inside(kShortcut, x, y)) {
         focus_ = kShortcutFocus; capturing_hotkey_ = true; shortcut_hint_.clear(); SetFocus(window_); refresh(); return;
@@ -520,6 +526,7 @@ void Settings::key_down(WPARAM key) {
         else if (focus_ == kGlowFocus) box = kGlowToggle;
         else if (focus_ == kSparksFocus) box = kSparksToggle;
         else if (focus_ == kReducedFocus) box = kReduced;
+        else if (focus_ == kExpressiveFocus) box = kExpressive;
         else if (focus_ == kIdleFocus) box = kIdle;
         else if (focus_ == kShortcutFocus) box = kShortcut;
         else if (focus_ == kPauseFocus) box = kPause;
@@ -542,6 +549,9 @@ void Settings::announce_focus() {
             label = std::wstring(kStyleNames[focus_]) + L" style";
             if (c.mode == kStyleModes[focus_]) label += L", selected";
             label += L". Press Enter to select";
+            if (!c.sparks_enabled && (kStyleModes[focus_] == TrailMode::Sparkle ||
+                                      kStyleModes[focus_] == TrailMode::Sparks || kStyleModes[focus_] == TrailMode::Hybrid))
+                label += L". Sparks are off; turn them on from the main page";
         } else if (focus_ == kStyleSizeFocus)
             label = L"Dot and particle size " + std::to_wstring(c.particle_size_px) + L" pixels. Use arrow keys to adjust";
         else if (focus_ == kStyleSpacingFocus)
@@ -562,8 +572,14 @@ void Settings::announce_focus() {
     } else {
         switch (focus_) {
             case kRibbonFocus: label = L"Ribbon mode"; if (c.mode == TrailMode::Ribbon) label += L", selected"; break;
-            case kSparksModeFocus: label = L"Sparks mode"; if (c.mode == TrailMode::Sparks) label += L", selected"; break;
-            case kHybridFocus: label = L"Hybrid mode"; if (c.mode == TrailMode::Hybrid) label += L", selected"; break;
+            case kSparksModeFocus:
+                label = L"Sparks mode"; if (c.mode == TrailMode::Sparks) label += L", selected";
+                if (!c.sparks_enabled) label += L". Sparks are off; turn them on below or choose Expressive";
+                break;
+            case kHybridFocus:
+                label = L"Hybrid mode"; if (c.mode == TrailMode::Hybrid) label += L", selected";
+                if (!c.sparks_enabled) label += L". Sparks are off; turn them on below or choose Expressive";
+                break;
             case kStylesFocus: label = std::wstring(L"Styles and motion. Current style ") + kStyleNames[style_index(c.mode)] + L". Press Enter to edit"; break;
             case kDurationFocus: label = L"Duration " + std::to_wstring(c.fade_duration_ms) + L" milliseconds. Use arrow keys to adjust"; break;
             case kThicknessFocus:
@@ -577,7 +593,8 @@ void Settings::announce_focus() {
             case kCoreFocus: label = L"Core color " + widen(color_hex(c.core)) + L". Press Enter to edit"; break;
             case kGlowFocus: label = std::wstring(L"Glow ") + (c.glow_enabled ? L"on" : L"off") + L". Press Enter to toggle"; break;
             case kSparksFocus: label = std::wstring(L"Sparks ") + (c.sparks_enabled ? L"on" : L"off") + L". Press Enter to toggle"; break;
-            case kReducedFocus: label = L"Reduced effects preset. Press Enter to apply"; break;
+            case kReducedFocus: label = L"Subtle preset, reduced effects. Turns off glow, sparks, and click rings. Press Enter to apply"; break;
+            case kExpressiveFocus: label = L"Expressive preset. Turns on glow, sparks, and speed response. Press Enter to apply"; break;
             case kIdleFocus: label = std::wstring(L"Idle sleep ") + (c.idle_fps_sleep ? L"on" : L"off") + L". Press Enter to toggle"; break;
             case kShortcutFocus: label = capturing_hotkey_ ? L"Recording shortcut. Press a modifier and key, or Escape to cancel" :
                 L"Global shortcut " + widen(c.toggle_hotkey) + L". Press Enter to change"; break;

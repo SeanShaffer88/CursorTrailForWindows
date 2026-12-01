@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -75,6 +76,10 @@ void verify_resources(const std::filesystem::path& path) {
 }
 
 void verify_default_config(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    check(text.find("\"config_version\": 2") != std::string::npos,
+          "Packaged configuration must identify the subtle v2 defaults.");
     ct::Config config;
     const auto result = ct::load_config(path, config);
     if (result.status != ct::LoadStatus::Loaded) {

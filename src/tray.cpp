@@ -10,6 +10,7 @@ namespace ct {
 namespace {
 constexpr UINT kTrayId = 1;
 constexpr UINT kToggle = 100, kSettings = 101, kExit = 102, kOpenConfig = 103, kStartup = 104, kPresetBase = 200;
+constexpr UINT preset_id(Preset preset) { return kPresetBase + static_cast<UINT>(preset); }
 constexpr COLORREF kText = RGB(235, 219, 178);
 constexpr COLORREF kMuted = RGB(168, 153, 132);
 constexpr COLORREF kBackground = RGB(40, 40, 40);
@@ -100,12 +101,14 @@ void Tray::menu() {
     add_item(root, kToggle, config.enabled ? L"Pause trail" : L"Enable trail",
              delegate_.hotkey_available() ? widen(config.toggle_hotkey) : L"Shortcut unavailable",
              config.enabled ? RGB(184, 187, 38) : RGB(146, 131, 116));
-    add_item(presets, kPresetBase + 0, L"Crimson Arc", L"", RGB(251, 73, 52));
-    add_item(presets, kPresetBase + 1, L"Arcane Violet", L"", RGB(177, 98, 246));
-    add_item(presets, kPresetBase + 2, L"Fel Emerald", L"", RGB(119, 222, 69));
-    add_item(presets, kPresetBase + 3, L"Solar Gold", L"", RGB(250, 189, 47));
-    add_item(presets, kPresetBase + 4, L"Frost Ribbon", L"", RGB(131, 211, 255));
-    add_item(presets, kPresetBase + 5, L"Reduced effects", L"", RGB(184, 187, 38));
+    add_item(presets, preset_id(Preset::ReducedEffects), L"Subtle (reduced effects)", L"", RGB(184, 187, 38));
+    add_item(presets, preset_id(Preset::Expressive), L"Expressive", L"Glow + sparks on", RGB(251, 73, 52));
+    add_item(presets, 0, L"", L"", 0, nullptr, true);
+    add_item(presets, preset_id(Preset::CrimsonArc), L"Crimson Arc", L"", RGB(251, 73, 52));
+    add_item(presets, preset_id(Preset::ArcaneViolet), L"Arcane Violet", L"", RGB(177, 98, 246));
+    add_item(presets, preset_id(Preset::FelEmerald), L"Fel Emerald", L"", RGB(119, 222, 69));
+    add_item(presets, preset_id(Preset::SolarGold), L"Solar Gold", L"", RGB(250, 189, 47));
+    add_item(presets, preset_id(Preset::FrostRibbon), L"Frost Ribbon", L"", RGB(131, 211, 255));
     add_item(root, 0, L"Quick presets", L"", RGB(251, 73, 52), presets);
     add_item(root, 0, L"", L"", 0, nullptr, true);
     add_item(root, kStartup, L"Launch with Windows", startup_available ? (startup ? L"On" : L"Off") : L"Unavailable",
@@ -134,7 +137,7 @@ void Tray::menu() {
         }
     }
     else if (command == kExit) delegate_.request_exit();
-    else if (command >= kPresetBase && command < kPresetBase + 6) {
+    else if (command >= kPresetBase && command < kPresetBase + kPresetCount) {
         apply_preset(config, static_cast<Preset>(command - kPresetBase));
         delegate_.update_config(config);
     }
