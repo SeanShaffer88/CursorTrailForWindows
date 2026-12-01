@@ -262,7 +262,7 @@ void input_stroke_restart() {
     trail.add({{sample.x, sample.y}, sample.qpc / 1000000.0}, config);
     CHECK(!publisher.observe(100, 100, 50000)); // no movement, no sample
     CHECK(publisher.click(100, 100, 50000));
-    CHECK(queue.pop(sample) && sample.left_click && sample.x == 100 && sample.epoch == 7);
+    CHECK(queue.pop(sample) && sample.click && sample.x == 100 && sample.epoch == 7);
     CHECK(!queue.pop(sample)); // a stationary click does not create a movement sample
     trail.update(0.2, config);
     CHECK(trail.point_count() == 0); // the renderer can now sleep
@@ -424,6 +424,22 @@ void trail_styles_and_motion() {
     CHECK(segmented.size() == large.size());
     for (std::size_t i = 0; i < segmented.size() && i < large.size(); ++i) CHECK(close(segmented[i].x, large[i].x));
 
+    // Spatial trimming and cursor warps must not leave a bridge of dots.
+    c.max_trail_length_px = 100;
+    ct::TrailModel clipped;
+    clipped.add({{0, 100}, 0}, c); clipped.add({{300, 100}, 0.01}, c);
+    clipped.build(0.01, c, bounds, segmented);
+    CHECK(!segmented.empty());
+    for (std::size_t i = 0; i + 1 < segmented.size(); i += 6)
+        CHECK((segmented[i].x + segmented[i + 1].x) / 2 >= 200);
+    c.max_trail_length_px = 10000;
+    clipped.add({{10000, 100}, 0.02}, c); clipped.add({{10060, 100}, 0.03}, c);
+    clipped.build(0.03, c, bounds, segmented);
+    for (std::size_t i = 0; i + 1 < segmented.size(); i += 6) {
+        const float center = (segmented[i].x + segmented[i + 1].x) / 2;
+        CHECK(center <= 300 || center >= 10000);
+    }
+
     // Zero sensitivity yields the same width for slow and fast motion. At the
     // legacy default the ribbon responds to speed, and high sensitivity amplifies it.
     c.mode = ct::TrailMode::Ribbon; c.max_thickness_px = 10;
@@ -510,6 +526,12 @@ void pulse_rings() {
 
 void particles() {
     ct::Config c; c.mode = ct::TrailMode::Sparks; c.fade_duration_ms = 1000;
+    ct::Config dense_config = c, sparse_config = c;
+    dense_config.particle_spacing_px = 4; sparse_config.particle_spacing_px = 100;
+    ct::TrailModel dense, sparse;
+    dense.add({{0, 0}, 0}, dense_config); dense.add({{100, 0}, 0.01}, dense_config);
+    sparse.add({{0, 0}, 0}, sparse_config); sparse.add({{100, 0}, 0.01}, sparse_config);
+    CHECK(dense.particle_count() > sparse.particle_count() && sparse.particle_count() > 0);
     ct::TrailModel slow, fast;
     slow.add({{0, 0}, 0}, c); fast.add({{0, 0}, 0}, c);
     for (int i = 1; i <= 100; ++i) {
@@ -529,6 +551,13 @@ void particles() {
     fast.build(1.0, thin, {0, 0, 1920, 1080}, thin_vertices);
     fast.build(1.0, thick, {0, 0, 1920, 1080}, thick_vertices);
     CHECK(!thin_vertices.empty() && thin_vertices.size() == thick_vertices.size());
+    if (thin_vertices.size() >= 2 && thick_vertices.size() >= 2)
+        CHECK((thick_vertices[1].x - thick_vertices[0].x) > (thin_vertices[1].x - thin_vertices[0].x) * 10);
+    ct::Config small = c, big = c;
+    small.particle_size_px = 2; big.particle_size_px = 24;
+    fast.build(1.0, small, {0, 0, 1920, 1080}, thin_vertices);
+    fast.build(1.0, big, {0, 0, 1920, 1080}, thick_vertices);
+    CHECK(thin_vertices.size() == thick_vertices.size() && thin_vertices.size() >= 2);
     if (thin_vertices.size() >= 2 && thick_vertices.size() >= 2)
         CHECK((thick_vertices[1].x - thick_vertices[0].x) > (thin_vertices[1].x - thin_vertices[0].x) * 10);
     c.fade_duration_ms = 100;

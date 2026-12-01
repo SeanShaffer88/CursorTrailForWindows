@@ -294,7 +294,7 @@ void Settings::paint(HDC dc) {
             p.slider(y, values[i]);
         }
         p.round(kStyleRings, kRaised, keyboard_focus_ && focus_ == kStyleRingsFocus ? kText : c.pulse_rings_enabled ? kRed : kBorder, 7);
-        p.text({40, 520, 280, 542}, L"Pulse rings on left click", 12, kText, FW_SEMIBOLD);
+        p.text({40, 520, 280, 542}, L"Pulse rings on click", 12, kText, FW_SEMIBOLD);
         p.text({40, 542, 305, 561}, L"Independent of the trail style", 10, kMuted);
         p.text({325, 521, 400, 561}, c.pulse_rings_enabled ? L"ON" : L"OFF", 11, kText, FW_BOLD,
                DT_RIGHT | DT_VCENTER | DT_SINGLELINE);

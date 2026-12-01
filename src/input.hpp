@@ -40,7 +40,7 @@ struct MouseSample {
     float x = 0, y = 0;
     std::int64_t qpc = 0;
     std::uint64_t epoch = 0;
-    bool left_click = false;
+    bool click = false;
 };
 // Overflow never overwrites a slot the consumer may be reading. Instead the
 // consumer resynchronizes to GetCursorPos once after draining the queue.

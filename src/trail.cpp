@@ -65,7 +65,8 @@ void TrailModel::emit(Vec2 from, Vec2 to, double time, float speed, double path_
     const float scale = speed_scale(speed, config.speed_sensitivity);
     // A constant spatial density makes particles per second proportional to
     // cursor speed, and naturally emits nothing while stationary.
-    emission_ += distance * (config.mode == TrailMode::Sparks ? 0.10f : 0.065f);
+    const float density = 16.0f / static_cast<float>(std::clamp(config.particle_spacing_px, 4, 100));
+    emission_ += distance * (config.mode == TrailMode::Sparks ? 0.10f : 0.065f) * density;
     const int count = std::min(24, static_cast<int>(emission_));
     // Do not retain an unbounded backlog after an exceptionally long movement.
     emission_ = std::min(emission_ - count, 1.0f);
@@ -297,7 +298,7 @@ void TrailModel::build(double now, const Config& config, DesktopBounds bounds, s
             center.y += gravity * (age / drag - travel / drag);
             float fade = unit(1.0f - age / life);
             float opacity = p.brightness * fade * fade;
-            float radius = thickness * p.size_scale * (1.0f + glow * 1.5f) * (0.45f + fade * 0.55f);
+            float radius = thickness * p.size_scale * (size / 6.0f) * (1.0f + glow * 1.5f) * (0.45f + fade * 0.55f);
             sprite(center, radius, opacity, 1.0f);
         }
     }

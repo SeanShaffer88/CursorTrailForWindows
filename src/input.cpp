@@ -56,7 +56,9 @@ void RawInput::on_input(HRAWINPUT raw_input) {
     // GetCursorPos supplies physical virtual-desktop coordinates for both relative and absolute mice.
     const auto when = qpc_now();
     bool wake = publisher_.observe(static_cast<float>(current.x), static_cast<float>(current.y), when);
-    if (input.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
+    constexpr USHORT down = RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN |
+                            RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN;
+    if (input.data.mouse.usButtonFlags & down)
         wake = publisher_.click(static_cast<float>(current.x), static_cast<float>(current.y), when) || wake;
     if (wake) SetEvent(wake_event_);
 }
