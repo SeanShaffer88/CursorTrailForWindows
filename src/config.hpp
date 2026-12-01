@@ -8,7 +8,8 @@
 
 namespace ct {
 
-enum class TrailMode { Ribbon, Sparks, Hybrid };
+enum class TrailMode { Ribbon, Sparks, Hybrid, Dotted, Orbit, Comet, Neon, Ink, Pixel, Sparkle };
+inline constexpr int kTrailModeCount = 10;
 
 struct Color {
     std::uint8_t r = 0, g = 0, b = 0;
@@ -33,8 +34,12 @@ struct Config {
     float max_thickness_px = 12.0f;
     float glow_intensity = 1.2f;
     int max_trail_length_px = 1200;
+    int particle_size_px = 6;
+    int particle_spacing_px = 16;
+    float speed_sensitivity = 1.0f;
     bool glow_enabled = true;
     bool sparks_enabled = true;
+    bool pulse_rings_enabled = false;
     bool idle_fps_sleep = true;
     bool enabled = true;
     std::string toggle_hotkey = "Ctrl+Alt+T";

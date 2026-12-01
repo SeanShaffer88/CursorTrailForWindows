@@ -40,6 +40,7 @@ struct MouseSample {
     float x = 0, y = 0;
     std::int64_t qpc = 0;
     std::uint64_t epoch = 0;
+    bool left_click = false;
 };
 // Overflow never overwrites a slot the consumer may be reading. Instead the
 // consumer resynchronizes to GetCursorPos once after draining the queue.
@@ -81,6 +82,12 @@ public:
         queue_.push({x, y, qpc, epoch_});
         last_x_ = x; last_y_ = y; last_qpc_ = qpc; have_last_ = true;
         return true;  // wake the renderer even when the bounded queue overflowed
+    }
+    // A click is an independent event even if the cursor did not move.
+    bool click(float x, float y, std::int64_t qpc) noexcept {
+        if (!enabled_) return false;
+        queue_.push({x, y, qpc, epoch_, true});
+        return true;
     }
 private:
     MouseQueue& queue_;

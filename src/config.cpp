@@ -305,6 +305,13 @@ const char* mode_name(TrailMode mode) {
         case TrailMode::Ribbon: return "Ribbon";
         case TrailMode::Sparks: return "Sparks";
         case TrailMode::Hybrid: return "Hybrid";
+        case TrailMode::Dotted: return "Dotted";
+        case TrailMode::Orbit: return "Orbit";
+        case TrailMode::Comet: return "Comet";
+        case TrailMode::Neon: return "Neon";
+        case TrailMode::Ink: return "Ink";
+        case TrailMode::Pixel: return "Pixel";
+        case TrailMode::Sparkle: return "Sparkle";
     }
     return "Hybrid";
 }
@@ -328,8 +335,8 @@ void apply_preset(Config& c, Preset preset) {
             c.fade_duration_ms = 500; c.max_thickness_px = 9; c.glow_intensity = 1.1f; break;
         case Preset::ReducedEffects:
             // Keep the user's colors, hotkey, enabled state, and idle preference.
-            c.mode = TrailMode::Ribbon; c.glow_enabled = false; c.sparks_enabled = false;
-            c.fade_duration_ms = 150; c.max_thickness_px = 4; c.max_trail_length_px = 300; break;
+            c.mode = TrailMode::Ribbon; c.glow_enabled = false; c.sparks_enabled = false; c.pulse_rings_enabled = false;
+            c.fade_duration_ms = 150; c.max_thickness_px = 4; c.max_trail_length_px = 300; c.speed_sensitivity = 0; break;
     }
 }
 
@@ -343,11 +350,14 @@ bool parse_config(std::string_view text, Config& out, std::string& error) {
         auto it = root.object.find(name); return it == root.object.end() ? nullptr : &it->second;
     };
     if (auto p = get("mode")) {
-        if (p->type != Json::Type::String) { error = "mode must be Ribbon, Sparks, or Hybrid"; return false; }
-        if (p->string == "Ribbon") candidate.mode = TrailMode::Ribbon;
-        else if (p->string == "Sparks") candidate.mode = TrailMode::Sparks;
-        else if (p->string == "Hybrid") candidate.mode = TrailMode::Hybrid;
-        else { error = "mode must be Ribbon, Sparks, or Hybrid"; return false; }
+        bool found = false;
+        if (p->type == Json::Type::String) {
+            for (int i = 0; i < kTrailModeCount; ++i) {
+                const auto mode = static_cast<TrailMode>(i);
+                if (p->string == mode_name(mode)) { candidate.mode = mode; found = true; break; }
+            }
+        }
+        if (!found) { error = "mode must be a supported trail style"; return false; }
     }
     auto read_color = [&](const char* name, Color& target) {
         auto p = get(name); if (!p) return true;
@@ -366,21 +376,29 @@ bool parse_config(std::string_view text, Config& out, std::string& error) {
         target = p->number; return true;
     };
     double fade = candidate.fade_duration_ms, thickness = candidate.max_thickness_px, glow = candidate.glow_intensity;
-    double length = candidate.max_trail_length_px;
+    double length = candidate.max_trail_length_px, size = candidate.particle_size_px, spacing = candidate.particle_spacing_px;
+    double sensitivity = candidate.speed_sensitivity;
     if (!read_number("fade_duration_ms", 100, 1500, fade, true) ||
         !read_number("max_thickness_px", 2, 32, thickness, false) ||
         !read_number("glow_intensity", 0, 2, glow, false) ||
-        !read_number("max_trail_length_px", kMinTrailLengthPx, kMaxTrailLengthPx, length, true)) return false;
+        !read_number("max_trail_length_px", kMinTrailLengthPx, kMaxTrailLengthPx, length, true) ||
+        !read_number("particle_size_px", 2, 32, size, true) ||
+        !read_number("particle_spacing_px", 4, 100, spacing, true) ||
+        !read_number("speed_sensitivity", 0, 2, sensitivity, false)) return false;
     candidate.fade_duration_ms = static_cast<int>(fade);
     candidate.max_thickness_px = static_cast<float>(thickness);
     candidate.glow_intensity = static_cast<float>(glow);
     candidate.max_trail_length_px = static_cast<int>(length);
+    candidate.particle_size_px = static_cast<int>(size);
+    candidate.particle_spacing_px = static_cast<int>(spacing);
+    candidate.speed_sensitivity = static_cast<float>(sensitivity);
     auto read_bool = [&](const char* name, bool& target) {
         auto p = get(name); if (!p) return true;
         if (p->type != Json::Type::Bool) { error = std::string(name) + " must be a boolean"; return false; }
         target = p->boolean; return true;
     };
     if (!read_bool("glow_enabled", candidate.glow_enabled) || !read_bool("sparks_enabled", candidate.sparks_enabled) ||
+        !read_bool("pulse_rings_enabled", candidate.pulse_rings_enabled) ||
         !read_bool("idle_fps_sleep", candidate.idle_fps_sleep) || !read_bool("enabled", candidate.enabled)) return false;
     if (auto p = get("toggle_hotkey")) {
         if (p->type != Json::Type::String || !parse_hotkey(p->string)) {
@@ -403,8 +421,12 @@ std::string serialize_config(const Config& c) {
         << ",\n  \"max_thickness_px\": " << c.max_thickness_px
         << ",\n  \"glow_intensity\": " << c.glow_intensity
         << ",\n  \"max_trail_length_px\": " << c.max_trail_length_px
+        << ",\n  \"particle_size_px\": " << c.particle_size_px
+        << ",\n  \"particle_spacing_px\": " << c.particle_spacing_px
+        << ",\n  \"speed_sensitivity\": " << c.speed_sensitivity
         << ",\n  \"glow_enabled\": " << (c.glow_enabled ? "true" : "false")
         << ",\n  \"sparks_enabled\": " << (c.sparks_enabled ? "true" : "false")
+        << ",\n  \"pulse_rings_enabled\": " << (c.pulse_rings_enabled ? "true" : "false")
         << ",\n  \"idle_fps_sleep\": " << (c.idle_fps_sleep ? "true" : "false")
         << ",\n  \"enabled\": " << (c.enabled ? "true" : "false")
         << ",\n  \"toggle_hotkey\": " << quote_json(c.toggle_hotkey) << "\n}\n";

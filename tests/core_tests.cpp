@@ -22,6 +22,8 @@ bool same_config(const ct::Config& a, const ct::Config& b) {
     return a.mode == b.mode && a.primary == b.primary && a.core == b.core &&
            a.fade_duration_ms == b.fade_duration_ms && close(a.max_thickness_px, b.max_thickness_px) &&
            close(a.glow_intensity, b.glow_intensity) && a.max_trail_length_px == b.max_trail_length_px &&
+           a.particle_size_px == b.particle_size_px && a.particle_spacing_px == b.particle_spacing_px &&
+           close(a.speed_sensitivity, b.speed_sensitivity) && a.pulse_rings_enabled == b.pulse_rings_enabled &&
            a.glow_enabled == b.glow_enabled && a.sparks_enabled == b.sparks_enabled &&
            a.idle_fps_sleep == b.idle_fps_sleep && a.enabled == b.enabled && a.toggle_hotkey == b.toggle_hotkey;
 }
@@ -47,6 +49,15 @@ void configuration() {
     CHECK(ct::parse_config(R"({"fade_duration_ms":1500,"max_thickness_px":32,"glow_intensity":2,"max_trail_length_px":10000})", parsed, error));
     CHECK(parsed.fade_duration_ms == 1500 && parsed.max_thickness_px == 32 && parsed.glow_intensity == 2);
     CHECK(parsed.max_trail_length_px == ct::kMaxTrailLengthPx);
+    CHECK(ct::parse_config(R"({"particle_size_px":2,"particle_spacing_px":4,"speed_sensitivity":0,"pulse_rings_enabled":true})", parsed, error));
+    CHECK(parsed.particle_size_px == 2 && parsed.particle_spacing_px == 4 && parsed.speed_sensitivity == 0 && parsed.pulse_rings_enabled);
+    CHECK(ct::parse_config(R"({"particle_size_px":32,"particle_spacing_px":100,"speed_sensitivity":2})", parsed, error));
+    CHECK(parsed.particle_size_px == 32 && parsed.particle_spacing_px == 100 && parsed.speed_sensitivity == 2);
+    for (int i = 0; i < ct::kTrailModeCount; ++i) {
+        ct::Config mode; mode.mode = static_cast<ct::TrailMode>(i);
+        CHECK(ct::parse_config(ct::serialize_config(mode), parsed, error));
+        CHECK(same_config(mode, parsed));
+    }
     CHECK(ct::parse_config(R"({"mode":"Ribbon","fade_duration_ms":1500,"max_thickness_px":2.0,"glow_intensity":0,"idle_fps_sleep":false,"enabled":false,"toggle_hotkey":"alt + control + f12","future":{"nested":[true,null,{"s":"\\uD83D\\uDE00"}]}})", parsed, error));
     CHECK(parsed.mode == ct::TrailMode::Ribbon);
     CHECK(parsed.fade_duration_ms == 1500 && close(parsed.max_thickness_px, 2) && close(parsed.glow_intensity, 0));
@@ -58,6 +69,9 @@ void configuration() {
         "{\"glow_intensity\":2.1}", "{\"glow_intensity\":-0.1}",
         "{\"max_trail_length_px\":99}", "{\"max_trail_length_px\":10001}",
         "{\"max_trail_length_px\":100.5}", "{\"max_trail_length_px\":null}",
+        "{\"particle_size_px\":1}", "{\"particle_size_px\":33}", "{\"particle_size_px\":3.5}",
+        "{\"particle_spacing_px\":3}", "{\"particle_spacing_px\":101}", "{\"particle_spacing_px\":null}",
+        "{\"speed_sensitivity\":-0.1}", "{\"speed_sensitivity\":2.1}", "{\"pulse_rings_enabled\":1}",
         "{\"glow_enabled\":1}", "{\"sparks_enabled\":null}",
         "{\"idle_fps_sleep\":1}", "{\"enabled\":\"true\"}", "{\"primary_color\":\"#12GG00\"}",
         "{\"toggle_hotkey\":\"T\"}", "{\"toggle_hotkey\":\"Ctrl+Alt\"}",
@@ -81,18 +95,21 @@ void configuration() {
         ct::Config p;
         p.enabled = false; p.idle_fps_sleep = false; p.toggle_hotkey = "Shift+F5";
         p.glow_enabled = false; p.sparks_enabled = false; p.max_trail_length_px = 500;
+        p.pulse_rings_enabled = true; p.speed_sensitivity = 1.5f;
         ct::apply_preset(p, static_cast<ct::Preset>(i));
         CHECK(!p.enabled && !p.idle_fps_sleep && p.toggle_hotkey == "Shift+F5");
         CHECK(!p.glow_enabled && !p.sparks_enabled && p.max_trail_length_px == 500);
+        CHECK(p.pulse_rings_enabled && p.speed_sensitivity == 1.5f);
         CHECK(ct::parse_config(ct::serialize_config(p), parsed, error));
         CHECK(same_config(p, parsed));
     }
     ct::apply_preset(parsed, ct::Preset::FrostRibbon);
     CHECK(parsed.mode == ct::TrailMode::Ribbon && parsed.primary == (ct::Color{131, 211, 255}));
-    ct::Config reduced; reduced.enabled = false; reduced.toggle_hotkey = "Shift+F5";
+    ct::Config reduced; reduced.enabled = false; reduced.toggle_hotkey = "Shift+F5"; reduced.pulse_rings_enabled = true;
     const auto color = reduced.primary;
     ct::apply_preset(reduced, ct::Preset::ReducedEffects);
     CHECK(reduced.mode == ct::TrailMode::Ribbon && !reduced.glow_enabled && !reduced.sparks_enabled);
+    CHECK(!reduced.pulse_rings_enabled && reduced.speed_sensitivity == 0);
     CHECK(reduced.fade_duration_ms == 150 && reduced.max_trail_length_px == 300);
     CHECK(!reduced.enabled && reduced.toggle_hotkey == "Shift+F5" && reduced.primary == color);
     CHECK(ct::parse_config(ct::serialize_config(reduced), parsed, error));
@@ -244,6 +261,9 @@ void input_stroke_restart() {
     CHECK(queue.pop(sample) && sample.epoch == 7 && sample.qpc == 1000);
     trail.add({{sample.x, sample.y}, sample.qpc / 1000000.0}, config);
     CHECK(!publisher.observe(100, 100, 50000)); // no movement, no sample
+    CHECK(publisher.click(100, 100, 50000));
+    CHECK(queue.pop(sample) && sample.left_click && sample.x == 100 && sample.epoch == 7);
+    CHECK(!queue.pop(sample)); // a stationary click does not create a movement sample
     trail.update(0.2, config);
     CHECK(trail.point_count() == 0); // the renderer can now sleep
     CHECK(publisher.observe(150, 100, 200000));
@@ -257,6 +277,7 @@ void input_stroke_restart() {
     CHECK(!queue.pop(sample));
     publisher.reset(false, 8);
     CHECK(!publisher.observe(160, 100, 210000));
+    CHECK(!publisher.click(160, 100, 210000));
     CHECK(!queue.pop(sample));
     publisher.reset(true, 9);
     CHECK(publisher.observe(160, 100, 220000));
@@ -369,6 +390,124 @@ void accessibility_and_length() {
     CHECK(!vertices.empty()); // sparks-only mode falls back to a ribbon
     for (const auto& v : vertices) CHECK(v.kind == 0);
 }
+void trail_styles_and_motion() {
+    ct::Config c;
+    c.mode = ct::TrailMode::Dotted; c.fade_duration_ms = 1500; c.max_trail_length_px = 10000;
+    c.glow_enabled = false; c.speed_sensitivity = 0; c.particle_size_px = 6; c.particle_spacing_px = 20;
+    ct::TrailModel dotted;
+    dotted.add({{0, 100}, 0}, c); dotted.add({{100, 100}, 0.01}, c);
+    std::vector<ct::Vertex> dense, sparse, large, faded;
+    const ct::DesktopBounds bounds{0, 0, 1920, 1080};
+    dotted.build(0.01, c, bounds, dense);
+    CHECK(dense.size() == 5 * 6);
+    for (std::size_t i = 0; i + 1 < dense.size(); i += 6) {
+        const float center = (dense[i].x + dense[i + 1].x) / 2;
+        CHECK(close(center, 20.0f * static_cast<float>(i / 6 + 1)));
+        CHECK(dense[i].kind == 2 && close(dense[i + 1].x - dense[i].x, 6));
+    }
+    c.particle_spacing_px = 40;
+    dotted.build(0.01, c, bounds, sparse);
+    CHECK(sparse.size() == 2 * 6);
+    c.particle_spacing_px = 20; c.particle_size_px = 12;
+    dotted.build(0.01, c, bounds, large);
+    CHECK(large.size() == dense.size());
+    if (large.size() >= 2) CHECK(close(large[1].x - large[0].x, 12));
+    dotted.build(1.0, c, bounds, faded);
+    CHECK(faded.size() == large.size());
+    if (!faded.empty()) CHECK(faded.back().opacity < large.back().opacity);
+
+    // Dot placement is independent of how many raw packets described the path.
+    ct::TrailModel subdivided;
+    for (int i = 0; i <= 10; ++i) subdivided.add({{static_cast<float>(i * 10), 100}, i * 0.001}, c);
+    std::vector<ct::Vertex> segmented;
+    subdivided.build(0.01, c, bounds, segmented);
+    CHECK(segmented.size() == large.size());
+    for (std::size_t i = 0; i < segmented.size() && i < large.size(); ++i) CHECK(close(segmented[i].x, large[i].x));
+
+    // Zero sensitivity yields the same width for slow and fast motion. At the
+    // legacy default the ribbon responds to speed, and high sensitivity amplifies it.
+    c.mode = ct::TrailMode::Ribbon; c.max_thickness_px = 10;
+    ct::TrailModel slow, fast;
+    slow.add({{0, 100}, 0}, c); slow.add({{10, 100}, 0.05}, c);
+    fast.add({{0, 100}, 0}, c); fast.add({{10, 100}, 0.01}, c);
+    auto tip_width = [](const std::vector<ct::Vertex>& v) {
+        return v.size() < 6 ? 0.0f : std::hypot(v[v.size() - 4].x - v.back().x, v[v.size() - 4].y - v.back().y);
+    };
+    std::vector<ct::Vertex> sv, fv;
+    slow.build(0.05, c, bounds, sv); fast.build(0.01, c, bounds, fv);
+    CHECK(tip_width(sv) > 0 && close(tip_width(sv), tip_width(fv)));
+    c.speed_sensitivity = 1;
+    slow.build(0.05, c, bounds, sv); fast.build(0.01, c, bounds, fv);
+    const float ratio = tip_width(fv) / tip_width(sv);
+    CHECK(ratio > 4.8f && ratio < 5.2f);
+    c.speed_sensitivity = 2;
+    slow.build(0.05, c, bounds, sv); fast.build(0.01, c, bounds, fv);
+    CHECK(tip_width(fv) / tip_width(sv) > ratio * 4.5f);
+
+    // Each style emits its intended shader primitive, and ages out to idle.
+    for (int i = 0; i < ct::kTrailModeCount; ++i) {
+        ct::Config style; style.mode = static_cast<ct::TrailMode>(i); style.fade_duration_ms = 1000;
+        ct::TrailModel model;
+        model.add({{0, 100}, 0}, style); model.add({{200, 100}, 0.01}, style);
+        std::vector<ct::Vertex> v;
+        model.build(0.01, style, bounds, v);
+        CHECK(!v.empty());
+        auto has = [&](float kind) {
+            for (const auto& vertex : v) if (vertex.kind == kind) return true;
+            return false;
+        };
+        switch (style.mode) {
+            case ct::TrailMode::Ribbon: CHECK(has(0)); break;
+            case ct::TrailMode::Sparks: CHECK(has(1) && !has(0)); break;
+            case ct::TrailMode::Hybrid: CHECK(has(0) && has(1)); break;
+            case ct::TrailMode::Dotted: case ct::TrailMode::Orbit: CHECK(has(2)); break;
+            case ct::TrailMode::Comet: CHECK(has(0) && has(6)); break;
+            case ct::TrailMode::Neon: CHECK(has(0)); break;
+            case ct::TrailMode::Ink: CHECK(has(4)); break;
+            case ct::TrailMode::Pixel: CHECK(has(3)); break;
+            case ct::TrailMode::Sparkle: CHECK(has(1) && !has(0)); break;
+        }
+        for (const auto& vertex : v)
+            CHECK(std::isfinite(vertex.x) && std::isfinite(vertex.y) && vertex.opacity >= 0 && vertex.opacity <= 1);
+        model.update(2.0, style); model.build(2.0, style, bounds, v);
+        CHECK(v.empty());
+    }
+    c.mode = ct::TrailMode::Sparkle; c.sparks_enabled = false;
+    ct::TrailModel safe;
+    safe.add({{0, 100}, 0}, c); safe.add({{200, 100}, 0.01}, c);
+    safe.build(0.01, c, bounds, dense);
+    CHECK(!dense.empty());
+    for (const auto& v : dense) CHECK(v.kind == 0); // accessibility fallback
+    c.mode = ct::TrailMode::Dotted;
+    safe.build(0.01, c, bounds, dense);
+    CHECK(!dense.empty());
+    for (const auto& v : dense) CHECK(v.kind == 2); // dots are not sparks
+}
+
+void pulse_rings() {
+    ct::Config c; c.fade_duration_ms = 1000; c.pulse_rings_enabled = true;
+    ct::TrailModel model;
+    model.pulse({50, 60}, 1.0, c); // no movement is necessary
+    CHECK(model.pulse_count() == 1 && model.point_count() == 0);
+    std::vector<ct::Vertex> first, later;
+    model.build(1.0, c, {0, 0, 1920, 1080}, first);
+    model.build(1.5, c, {0, 0, 1920, 1080}, later);
+    CHECK(first.size() == 6 && later.size() == 6);
+    if (first.size() >= 2 && later.size() >= 2) {
+        CHECK(first[0].kind == 5 && later[0].kind == 5);
+        CHECK(later[1].x - later[0].x > first[1].x - first[0].x);
+        CHECK(later[0].opacity < first[0].opacity);
+    }
+    model.update(2.01, c); CHECK(model.pulse_count() == 0);
+    for (int i = 0; i < 100; ++i) model.pulse({50, 60}, 3.0, c);
+    CHECK(model.pulse_count() <= 64);
+    c.pulse_rings_enabled = false;
+    model.update(3.0, c); CHECK(model.pulse_count() == 0);
+    model.pulse({50, 60}, 3.0, c); CHECK(model.pulse_count() == 0);
+    c.pulse_rings_enabled = true;
+    model.pulse({50, 60}, 3.0, c); model.clear(); CHECK(model.pulse_count() == 0);
+}
+
 void particles() {
     ct::Config c; c.mode = ct::TrailMode::Sparks; c.fade_duration_ms = 1000;
     ct::TrailModel slow, fast;
@@ -409,7 +548,7 @@ void particles() {
 }
 }  // namespace
 int main() {
-    configuration(); startup_template(); hotkeys(); file_io(); ring(); input_stroke_restart(); splines_and_trail(); accessibility_and_length(); particles();
+    configuration(); startup_template(); hotkeys(); file_io(); ring(); input_stroke_restart(); splines_and_trail(); accessibility_and_length(); trail_styles_and_motion(); pulse_rings(); particles();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "All CursorTrail core checks passed.\n";
     return 0;

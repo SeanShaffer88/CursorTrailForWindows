@@ -64,7 +64,7 @@ int main() {
         if (!window) { std::cerr << "Could not find settings window.\n"; settings.destroy(); DestroyWindow(owner); return 1; }
 
         // Reach the length slider from the initial, unfocused state.
-        for (int i = 0; i < 7; ++i) key(window, VK_TAB);
+        for (int i = 0; i < 8; ++i) key(window, VK_TAB);
         wchar_t title[512]{}; GetWindowTextW(window, title, static_cast<int>(std::size(title)));
         CHECK(std::wstring(title).find(L"Maximum trail length 1200") != std::wstring::npos);
         key(window, VK_HOME); CHECK(delegate.config.max_trail_length_px == ct::kMinTrailLengthPx);
@@ -100,6 +100,28 @@ int main() {
         click(window, 85, 575); CHECK(delegate.config.glow_enabled);
         click(window, 210, 575); CHECK(delegate.config.sparks_enabled);
         click(window, 410, 388); CHECK(delegate.config.max_trail_length_px == ct::kMaxTrailLengthPx);
+        click(window, 320, 90); // styles and motion
+        click(window, 320, 132); CHECK(delegate.config.mode == ct::TrailMode::Dotted);
+        click(window, 410, 360); CHECK(delegate.config.particle_size_px == 32);
+        click(window, 30, 416); CHECK(delegate.config.particle_spacing_px == 4);
+        click(window, 30, 472); CHECK(delegate.config.speed_sensitivity == 0);
+        click(window, 220, 540); CHECK(delegate.config.pulse_rings_enabled);
+        click(window, 220, 760); // back to main settings
+
+        // Navigate the style selector and its controls using only the keyboard.
+        settings.show();
+        for (int i = 0; i < 4; ++i) key(window, VK_TAB); // Styles and motion
+        key(window, VK_RETURN); // focused Dotted style
+        for (int i = 0; i < 9; ++i) key(window, VK_TAB); // particle size
+        key(window, VK_HOME); CHECK(delegate.config.particle_size_px == 2);
+        key(window, VK_TAB); key(window, VK_END); CHECK(delegate.config.particle_spacing_px == 100);
+        key(window, VK_TAB); key(window, VK_END); CHECK(delegate.config.speed_sensitivity == 2);
+        key(window, VK_TAB); key(window, VK_SPACE); CHECK(!delegate.config.pulse_rings_enabled);
+        key(window, VK_TAB); key(window, VK_RETURN); // Done returns to the main page
+        key(window, VK_RETURN); // reopen styles from the focused entry
+        key(window, VK_RIGHT); CHECK(delegate.config.mode == ct::TrailMode::Orbit);
+        key(window, VK_ESCAPE); // return without closing settings
+        CHECK(IsWindowVisible(window));
         settings.destroy();
     }
     DestroyWindow(owner);

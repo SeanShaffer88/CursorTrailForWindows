@@ -88,8 +88,28 @@ constexpr std::array<Color, 16> kPalette = {{
     {69,133,198}, {211,134,155}, {255,245,228}, {255,255,255}
 }};
 const Box kModeButtons[3] = {{28, 111, 150, 145}, {159, 111, 281, 145}, {290, 111, 412, 145}};
+constexpr Box kStylesEntry = {228, 74, 412, 104};
 const int kEffectSliders[4] = {220, 276, 332, 388};
 const int kRgbSliders[3] = {379, 435, 491};
+const int kStyleSliders[3] = {360, 416, 472};
+constexpr Box kStyleRings = {28, 516, 412, 567};
+constexpr Box kStyleDone = {16, 738, 424, 782};
+constexpr TrailMode kStyleModes[kTrailModeCount] = {
+    TrailMode::Ribbon, TrailMode::Dotted, TrailMode::Orbit, TrailMode::Comet, TrailMode::Neon,
+    TrailMode::Ink, TrailMode::Pixel, TrailMode::Sparkle, TrailMode::Sparks, TrailMode::Hybrid
+};
+const wchar_t* const kStyleNames[kTrailModeCount] = {
+    L"Ribbon", L"Dotted path", L"Orbiting", L"Comet", L"Neon tube",
+    L"Ink / brush", L"Pixel trail", L"Sparkle trail", L"Sparks", L"Hybrid"
+};
+Box style_box(int i) {
+    const int left = i % 2 ? 228 : 28, top = 116 + (i / 2) * 38;
+    return {left, top, left + 184, top + 32};
+}
+int style_index(TrailMode mode) {
+    for (int i = 0; i < kTrailModeCount; ++i) if (kStyleModes[i] == mode) return i;
+    return 0;
+}
 constexpr Box kColorBoxes[2] = {{28, 462, 212, 502}, {228, 462, 412, 502}};
 constexpr Box kGlowToggle = {28, 557, 147, 593};
 constexpr Box kSparksToggle = {155, 557, 274, 593};
@@ -101,9 +121,13 @@ constexpr Box kDefaults = {153, 738, 286, 782};
 constexpr Box kClose = {296, 738, 424, 782};
 constexpr Box kColorDone = {16, 738, 424, 782};
 enum MainFocus {
-    kRibbonFocus, kSparksModeFocus, kHybridFocus, kDurationFocus, kThicknessFocus, kIntensityFocus,
+    kRibbonFocus, kSparksModeFocus, kHybridFocus, kStylesFocus, kDurationFocus, kThicknessFocus, kIntensityFocus,
     kLengthFocus, kPrimaryFocus, kCoreFocus, kGlowFocus, kSparksFocus, kReducedFocus, kIdleFocus,
     kShortcutFocus, kPauseFocus, kDefaultsFocus, kCloseFocus, kMainFocusCount
+};
+enum StyleFocus {
+    kStyleSizeFocus = kTrailModeCount, kStyleSpacingFocus, kStyleSpeedFocus, kStyleRingsFocus, kStyleDoneFocus,
+    kStyleFocusCount
 };
 }
 
@@ -131,7 +155,7 @@ bool Settings::show() {
         int y = info.rcWork.top + std::max(0L, (info.rcWork.bottom - info.rcWork.top - height) / 2);
         SetWindowPos(window_, HWND_TOP, x, y, width, height, SWP_NOACTIVATE);
     }
-    editing_color_ = 0; dragging_ = 0; focus_ = -1; keyboard_focus_ = false;
+    editing_color_ = 0; editing_styles_ = false; dragging_ = 0; focus_ = -1; keyboard_focus_ = false;
     capturing_hotkey_ = false; shortcut_hint_.clear(); accessible_title_.clear();
     SetWindowTextW(window_, L"CursorTrail settings");
     ShowWindow(window_, SW_SHOWNORMAL);
@@ -169,11 +193,12 @@ void Settings::paint(HDC dc) {
     p.round({389, 15, 424, 47}, kSurface, kBorder, 7);
     p.text({389, 15, 424, 46}, L"×", 20, kMuted, FW_NORMAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    if (!editing_color_) {
+    if (!editing_color_ && !editing_styles_) {
         p.round({16, 68, 424, 159}, kSurface, kBorder);
         p.text({28, 78, 185, 101}, L"TRAIL MODE", 10, kMuted, FW_BOLD);
-        p.text({239, 78, 412, 101}, L"CHANGES APPLY LIVE", 9, kMuted, FW_SEMIBOLD,
-               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        p.round(kStylesEntry, kRaised, keyboard_focus_ && focus_ == kStylesFocus ? kText : kBorder, 7);
+        p.text(kStylesEntry, std::wstring(L"Styles: ") + kStyleNames[style_index(c.mode)] + L" ›", 10, kText, FW_SEMIBOLD,
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         const wchar_t* names[] = {L"Ribbon", L"Sparks", L"Hybrid"};
         const TrailMode modes[] = {TrailMode::Ribbon, TrailMode::Sparks, TrailMode::Hybrid};
         for (int i = 0; i < 3; ++i) {
@@ -243,6 +268,42 @@ void Settings::paint(HDC dc) {
         p.text(kClose, L"CLOSE", 10, kText, FW_BOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         p.text({16, 786, 424, 806}, L"Tab: navigate  ·  Arrows: adjust  ·  Enter: select  ·  Esc: close", 9, kMuted,
                FW_NORMAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else if (editing_styles_) {
+        p.round({16, 68, 424, 728}, kSurface, kBorder);
+        p.text({28, 80, 260, 105}, L"TRAIL STYLES & MOTION", 11, kMuted, FW_BOLD);
+        for (int i = 0; i < kTrailModeCount; ++i) {
+            const Box box = style_box(i);
+            const bool selected = c.mode == kStyleModes[i];
+            p.round(box, selected ? RGB(70, 42, 38) : kRaised,
+                    keyboard_focus_ && focus_ == i ? kText : selected ? kRed : kBorder, 7);
+            p.text(box, kStyleNames[i], 11, selected ? RGB(255, 204, 190) : kText, FW_SEMIBOLD,
+                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        const wchar_t* labels[] = {L"DOT / PARTICLE SIZE", L"SPACING (LESS DENSE →)", L"SPEED SENSITIVITY"};
+        const float values[] = {(c.particle_size_px - 2) / 30.0f, (c.particle_spacing_px - 4) / 96.0f,
+                                c.speed_sensitivity / 2.0f};
+        for (int i = 0; i < 3; ++i) {
+            const int y = kStyleSliders[i];
+            wchar_t value[48]{};
+            if (i == 0) std::swprintf(value, std::size(value), L"%d px", c.particle_size_px);
+            else if (i == 1) std::swprintf(value, std::size(value), L"%d px", c.particle_spacing_px);
+            else std::swprintf(value, std::size(value), L"%.1f×", c.speed_sensitivity);
+            p.text({30, y - 40, 270, y - 19}, labels[i], 10, kMuted, FW_BOLD);
+            p.text({282, y - 40, 408, y - 19}, value, 13, kText, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            if (keyboard_focus_ && focus_ == kStyleSizeFocus + i) p.round({25, y - 12, 415, y + 13}, kSurface, kRed, 6);
+            p.slider(y, values[i]);
+        }
+        p.round(kStyleRings, kRaised, keyboard_focus_ && focus_ == kStyleRingsFocus ? kText : c.pulse_rings_enabled ? kRed : kBorder, 7);
+        p.text({40, 520, 280, 542}, L"Pulse rings on left click", 12, kText, FW_SEMIBOLD);
+        p.text({40, 542, 305, 561}, L"Independent of the trail style", 10, kMuted);
+        p.text({325, 521, 400, 561}, c.pulse_rings_enabled ? L"ON" : L"OFF", 11, kText, FW_BOLD,
+               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        p.text({30, 585, 410, 606}, L"Sparkle and Sparks use the Sparks switch.", 11, kMuted);
+        p.text({30, 609, 410, 630}, L"Zero speed sensitivity keeps the width steady.", 11, kMuted);
+        p.round(kStyleDone, kDeepRed, keyboard_focus_ && focus_ == kStyleDoneFocus ? kText : kRed, 8);
+        p.text(kStyleDone, L"DONE", 11, kText, FW_BOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        p.text({16, 786, 424, 806}, L"Tab: navigate  ·  Arrows: adjust  ·  Enter: select  ·  Esc: back", 9, kMuted,
+               FW_NORMAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         Color selected = editing_color_ == 1 ? c.primary : c.core;
         p.round({16, 68, 424, 728}, kSurface, kBorder);
@@ -286,6 +347,9 @@ void Settings::drag_to(int x) {
     else if (dragging_ == 4) c.max_trail_length_px = std::clamp(
         static_cast<int>(std::lround((kMinTrailLengthPx + value * (kMaxTrailLengthPx - kMinTrailLengthPx)) / 100.0f)) * 100,
         kMinTrailLengthPx, kMaxTrailLengthPx);
+    else if (dragging_ == 8) c.particle_size_px = static_cast<int>(std::lround(2 + value * 30));
+    else if (dragging_ == 9) c.particle_spacing_px = static_cast<int>(std::lround(4 + value * 96));
+    else if (dragging_ == 10) c.speed_sensitivity = std::round(value * 20) / 10;
     else {
         Color& color = editing_color_ == 1 ? c.primary : c.core;
         auto channel = static_cast<std::uint8_t>(std::lround(value * 255));
@@ -301,6 +365,19 @@ void Settings::click(int x, int y) {
     if (inside({389, 15, 424, 47}, x, y)) { ShowWindow(window_, SW_HIDE); capturing_hotkey_ = false; return; }
     if (capturing_hotkey_ && !inside(kShortcut, x, y)) { capturing_hotkey_ = false; shortcut_hint_.clear(); }
     Config c = delegate_.current_config();
+    if (editing_styles_) {
+        if (inside(kStyleDone, x, y)) { editing_styles_ = false; focus_ = kStylesFocus; refresh(); return; }
+        for (int i = 0; i < kTrailModeCount; ++i) if (inside(style_box(i), x, y)) {
+            focus_ = i; c.mode = kStyleModes[i]; apply(c); return;
+        }
+        for (int i = 0; i < 3; ++i) if (inside({24, kStyleSliders[i] - 13, 416, kStyleSliders[i] + 14}, x, y)) {
+            focus_ = kStyleSizeFocus + i; dragging_ = 8 + i; SetCapture(window_); drag_to(x); return;
+        }
+        if (inside(kStyleRings, x, y)) {
+            focus_ = kStyleRingsFocus; c.pulse_rings_enabled = !c.pulse_rings_enabled; apply(c); return;
+        }
+        return;
+    }
     if (editing_color_) {
         if (inside(kColorDone, x, y)) {
             focus_ = editing_color_ == 1 ? kPrimaryFocus : kCoreFocus;
@@ -316,6 +393,9 @@ void Settings::click(int x, int y) {
             focus_ = i; dragging_ = 5 + i; SetCapture(window_); drag_to(x); return;
         }
         return;
+    }
+    if (inside(kStylesEntry, x, y)) {
+        editing_styles_ = true; focus_ = style_index(c.mode); refresh(); return;
     }
     for (int i = 0; i < 3; ++i) if (inside(kModeButtons[i], x, y)) {
         focus_ = i;
@@ -359,14 +439,16 @@ void Settings::key_down(WPARAM key) {
         refresh(); return;
     }
     if (key == VK_ESCAPE) {
-        if (editing_color_) {
+        if (editing_styles_) {
+            editing_styles_ = false; focus_ = kStylesFocus; keyboard_focus_ = true; refresh();
+        } else if (editing_color_) {
             focus_ = editing_color_ == 1 ? kPrimaryFocus : kCoreFocus;
             editing_color_ = 0; keyboard_focus_ = true; refresh();
         } else ShowWindow(window_, SW_HIDE);
         return;
     }
     if (key == VK_TAB) {
-        const int count = editing_color_ ? 4 : kMainFocusCount;
+        const int count = editing_styles_ ? kStyleFocusCount : editing_color_ ? 4 : kMainFocusCount;
         const int delta = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
         focus_ = focus_ < 0 ? (delta > 0 ? 0 : count - 1) : (focus_ + delta + count) % count;
         keyboard_focus_ = true; refresh(); return;
@@ -376,21 +458,31 @@ void Settings::key_down(WPARAM key) {
         const bool limit = key == VK_HOME || key == VK_END;
         const int direction = key == VK_LEFT || key == VK_DOWN || key == VK_HOME ? -1 : 1;
         Config c = delegate_.current_config();
-        if (editing_color_ && focus_ < 3) {
+        if (editing_styles_ && focus_ < kTrailModeCount && !limit) {
+            const int step = (key == VK_UP || key == VK_DOWN) ? 2 : 1;
+            focus_ = (focus_ + direction * step + kTrailModeCount) % kTrailModeCount;
+            c.mode = kStyleModes[focus_];
+        } else if (editing_styles_ && focus_ == kStyleSizeFocus)
+            c.particle_size_px = limit ? (direction < 0 ? 2 : 32) : std::clamp(c.particle_size_px + direction, 2, 32);
+        else if (editing_styles_ && focus_ == kStyleSpacingFocus)
+            c.particle_spacing_px = limit ? (direction < 0 ? 4 : 100) : std::clamp(c.particle_spacing_px + direction, 4, 100);
+        else if (editing_styles_ && focus_ == kStyleSpeedFocus)
+            c.speed_sensitivity = limit ? (direction < 0 ? 0.0f : 2.0f) : std::clamp(c.speed_sensitivity + direction * 0.1f, 0.0f, 2.0f);
+        else if (editing_color_ && focus_ < 3) {
             Color& color = editing_color_ == 1 ? c.primary : c.core;
             auto* channel = focus_ == 0 ? &color.r : focus_ == 1 ? &color.g : &color.b;
             *channel = static_cast<std::uint8_t>(limit ? (direction < 0 ? 0 : 255) :
                                                     std::clamp(static_cast<int>(*channel) + direction, 0, 255));
-        } else if (!editing_color_ && focus_ <= kHybridFocus && !limit) {
+        } else if (!editing_color_ && !editing_styles_ && focus_ <= kHybridFocus && !limit) {
             focus_ = (focus_ + direction + 3) % 3;
             c.mode = focus_ == kRibbonFocus ? TrailMode::Ribbon : focus_ == kSparksModeFocus ? TrailMode::Sparks : TrailMode::Hybrid;
-        } else if (!editing_color_ && focus_ == kDurationFocus)
+        } else if (!editing_color_ && !editing_styles_ && focus_ == kDurationFocus)
             c.fade_duration_ms = limit ? (direction < 0 ? 100 : 1500) : std::clamp(c.fade_duration_ms + direction * 10, 100, 1500);
-        else if (!editing_color_ && focus_ == kThicknessFocus)
+        else if (!editing_color_ && !editing_styles_ && focus_ == kThicknessFocus)
             c.max_thickness_px = limit ? (direction < 0 ? 2.0f : 32.0f) : std::clamp(c.max_thickness_px + direction * 0.5f, 2.0f, 32.0f);
-        else if (!editing_color_ && focus_ == kIntensityFocus)
+        else if (!editing_color_ && !editing_styles_ && focus_ == kIntensityFocus)
             c.glow_intensity = limit ? (direction < 0 ? 0.0f : 2.0f) : std::clamp(c.glow_intensity + direction * 0.1f, 0.0f, 2.0f);
-        else if (!editing_color_ && focus_ == kLengthFocus)
+        else if (!editing_color_ && !editing_styles_ && focus_ == kLengthFocus)
             c.max_trail_length_px = limit ? (direction < 0 ? kMinTrailLengthPx : kMaxTrailLengthPx) :
                 std::clamp(c.max_trail_length_px + direction * 100, kMinTrailLengthPx, kMaxTrailLengthPx);
         else return;
@@ -398,11 +490,18 @@ void Settings::key_down(WPARAM key) {
     }
     if ((key == VK_RETURN || key == VK_SPACE) && focus_ >= 0) {
         const bool was_editing = editing_color_ != 0;
+        const bool was_styles = editing_styles_;
         Box box{};
         bool activate = true;
-        if (was_editing) {
+        if (was_styles) {
+            if (focus_ < kTrailModeCount) box = style_box(focus_);
+            else if (focus_ == kStyleRingsFocus) box = kStyleRings;
+            else if (focus_ == kStyleDoneFocus) box = kStyleDone;
+            else activate = false;
+        } else if (was_editing) {
             if (focus_ == 3) box = kColorDone; else activate = false;
         } else if (focus_ <= kHybridFocus) box = kModeButtons[focus_];
+        else if (focus_ == kStylesFocus) box = kStylesEntry;
         else if (focus_ == kPrimaryFocus || focus_ == kCoreFocus) box = kColorBoxes[focus_ - kPrimaryFocus];
         else if (focus_ == kGlowFocus) box = kGlowToggle;
         else if (focus_ == kSparksFocus) box = kSparksToggle;
@@ -414,7 +513,7 @@ void Settings::key_down(WPARAM key) {
         else if (focus_ == kCloseFocus) box = kClose;
         else activate = false;
         if (activate) click((box.l + box.r) / 2, (box.t + box.b) / 2);
-        if (!was_editing && editing_color_) focus_ = 0;
+        if (!was_editing && !was_styles && editing_color_) focus_ = 0;
         keyboard_focus_ = true; refresh();
     }
 }
@@ -424,7 +523,22 @@ void Settings::announce_focus() {
     const Config c = delegate_.current_config();
     std::wstring label;
     wchar_t value[48]{};
-    if (editing_color_) {
+    if (editing_styles_) {
+        if (focus_ < kTrailModeCount) {
+            label = std::wstring(kStyleNames[focus_]) + L" style";
+            if (c.mode == kStyleModes[focus_]) label += L", selected";
+            label += L". Press Enter to select";
+        } else if (focus_ == kStyleSizeFocus)
+            label = L"Dot and particle size " + std::to_wstring(c.particle_size_px) + L" pixels. Use arrow keys to adjust";
+        else if (focus_ == kStyleSpacingFocus)
+            label = L"Spacing " + std::to_wstring(c.particle_spacing_px) + L" pixels. Use arrow keys to adjust";
+        else if (focus_ == kStyleSpeedFocus) {
+            std::swprintf(value, std::size(value), L"%.1f", c.speed_sensitivity);
+            label = std::wstring(L"Speed sensitivity ") + value + L". Use arrow keys to adjust";
+        } else if (focus_ == kStyleRingsFocus)
+            label = std::wstring(L"Pulse rings on click ") + (c.pulse_rings_enabled ? L"on" : L"off") + L". Press Enter to toggle";
+        else label = L"Done editing styles. Press Enter";
+    } else if (editing_color_) {
         const Color color = editing_color_ == 1 ? c.primary : c.core;
         if (focus_ < 3) {
             const wchar_t* names[] = {L"Red", L"Green", L"Blue"};
@@ -436,6 +550,7 @@ void Settings::announce_focus() {
             case kRibbonFocus: label = L"Ribbon mode"; if (c.mode == TrailMode::Ribbon) label += L", selected"; break;
             case kSparksModeFocus: label = L"Sparks mode"; if (c.mode == TrailMode::Sparks) label += L", selected"; break;
             case kHybridFocus: label = L"Hybrid mode"; if (c.mode == TrailMode::Hybrid) label += L", selected"; break;
+            case kStylesFocus: label = std::wstring(L"Styles and motion. Current style ") + kStyleNames[style_index(c.mode)] + L". Press Enter to edit"; break;
             case kDurationFocus: label = L"Duration " + std::to_wstring(c.fade_duration_ms) + L" milliseconds. Use arrow keys to adjust"; break;
             case kThicknessFocus:
                 std::swprintf(value, std::size(value), L"%.1f", c.max_thickness_px);

@@ -354,8 +354,10 @@ bool Renderer::start(const Config& config, DesktopBounds bounds, std::uint64_t e
                             }
                             MouseSample raw;
                             while (queue_.pop(raw)) {
-                                if (local.config.enabled && raw.epoch == local.epoch)
-                                    model.add({{raw.x, raw.y}, raw.qpc / frequency}, local.config);
+                                if (local.config.enabled && raw.epoch == local.epoch) {
+                                    if (raw.left_click) model.pulse({raw.x, raw.y}, raw.qpc / frequency, local.config);
+                                    else model.add({{raw.x, raw.y}, raw.qpc / frequency}, local.config);
+                                }
                             }
                             if (queue_.take_overflow() && local.config.enabled) {
                                 POINT cursor{};

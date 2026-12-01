@@ -54,8 +54,11 @@ void RawInput::on_input(HRAWINPUT raw_input) {
     POINT current{};
     if (!GetCursorPos(&current)) return;
     // GetCursorPos supplies physical virtual-desktop coordinates for both relative and absolute mice.
-    if (publisher_.observe(static_cast<float>(current.x), static_cast<float>(current.y), qpc_now()))
-        SetEvent(wake_event_);
+    const auto when = qpc_now();
+    bool wake = publisher_.observe(static_cast<float>(current.x), static_cast<float>(current.y), when);
+    if (input.data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)
+        wake = publisher_.click(static_cast<float>(current.x), static_cast<float>(current.y), when) || wake;
+    if (wake) SetEvent(wake_event_);
 }
 
 }  // namespace ct

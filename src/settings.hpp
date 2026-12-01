@@ -33,7 +33,8 @@ private:
     UiDelegate& delegate_;
     UINT dpi_ = 96;
     int editing_color_ = 0;  // 0: main view, 1: primary, 2: core
-    int dragging_ = 0;       // 1–4: effect sliders, 5–7: RGB sliders
+    bool editing_styles_ = false;
+    int dragging_ = 0;       // 1–4: effect sliders, 5–7: RGB, 8–10: style sliders
     int focus_ = -1;
     bool keyboard_focus_ = false;
     bool capturing_hotkey_ = false;
