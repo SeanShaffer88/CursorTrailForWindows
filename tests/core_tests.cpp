@@ -6,9 +6,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <thread>
@@ -399,15 +401,15 @@ void trail_styles_and_motion() {
     std::vector<ct::Vertex> dense, sparse, large, faded;
     const ct::DesktopBounds bounds{0, 0, 1920, 1080};
     dotted.build(0.01, c, bounds, dense);
-    CHECK(dense.size() == 5 * 6);
+    CHECK(dense.size() == 6 * 6);
     for (std::size_t i = 0; i + 1 < dense.size(); i += 6) {
         const float center = (dense[i].x + dense[i + 1].x) / 2;
-        CHECK(close(center, 20.0f * static_cast<float>(i / 6 + 1)));
+        CHECK(close(center, 20.0f * static_cast<float>(i / 6)));
         CHECK(dense[i].kind == 2 && close(dense[i + 1].x - dense[i].x, 6));
     }
     c.particle_spacing_px = 40;
     dotted.build(0.01, c, bounds, sparse);
-    CHECK(sparse.size() == 2 * 6);
+    CHECK(sparse.size() == 3 * 6);
     c.particle_spacing_px = 20; c.particle_size_px = 12;
     dotted.build(0.01, c, bounds, large);
     CHECK(large.size() == dense.size());
@@ -501,6 +503,204 @@ void trail_styles_and_motion() {
     for (const auto& v : dense) CHECK(v.kind == 2); // dots are not sparks
 }
 
+void short_strokes_and_fade_continuity() {
+    ct::Config c;
+    c.fade_duration_ms = 1000; c.max_trail_length_px = 10000;
+    c.particle_spacing_px = 40; c.speed_sensitivity = 0; c.glow_enabled = false;
+    const ct::DesktopBounds bounds{0, 0, 1920, 1080};
+    const ct::TrailMode styles[] = {ct::TrailMode::Dotted, ct::TrailMode::Pixel, ct::TrailMode::Sparkle};
+    std::vector<ct::Vertex> vertices, faded;
+    auto center_x = [](const std::vector<ct::Vertex>& v, std::size_t i) {
+        return (v[i].x + v[i + 1].x) / 2;
+    };
+    for (ct::TrailMode style : styles) {
+        c.mode = style;
+        ct::TrailModel short_stroke;
+        short_stroke.add({{0, 100}, 0}, c);
+        short_stroke.build(0, c, bounds, vertices);
+        CHECK(vertices.empty()); // registering an anchor is not movement
+        short_stroke.add({{10, 100}, 0.01}, c); // shorter than even one spacing interval
+        short_stroke.build(0.01, c, bounds, vertices);
+        CHECK(vertices.size() == 6);
+        if (vertices.size() >= 2) CHECK(close(center_x(vertices, 0), 0));
+        short_stroke.update(0.5, c);
+        short_stroke.build(0.5, c, bounds, faded);
+        CHECK(faded.size() == 6);
+        if (!vertices.empty() && !faded.empty()) CHECK(faded[0].opacity < vertices[0].opacity);
+        short_stroke.update(2.0, c);
+        short_stroke.build(2.0, c, bounds, faded);
+        CHECK(faded.empty());
+    }
+
+    // A pause begins a separate stroke with its own evenly spaced marks.
+    c.mode = ct::TrailMode::Dotted;
+    ct::TrailModel restarted;
+    restarted.add({{0, 100}, 0}, c); restarted.add({{10, 100}, 0.01}, c);
+    restarted.add({{15, 100}, 0.3}, c);
+    restarted.build(0.3, c, bounds, vertices);
+    CHECK(vertices.size() == 12);
+    if (vertices.size() == 12) {
+        CHECK(close(center_x(vertices, 0), 0));
+        CHECK(close(center_x(vertices, 6), 10));
+    }
+
+    // An expired first sample must not remove newer marks between it and the
+    // next still-live sample, even when the input polling interval is long.
+    c.particle_spacing_px = 20;
+    for (ct::TrailMode style : {ct::TrailMode::Dotted, ct::TrailMode::Pixel}) {
+        c.mode = style;
+        ct::TrailModel trail;
+        trail.add({{0, 100}, 0}, c); trail.add({{100, 100}, 0.08}, c);
+        trail.update(1.025, c);
+        trail.build(1.025, c, bounds, vertices);
+        CHECK(vertices.size() == 4 * 6);
+        for (std::size_t i = 0; i + 1 < vertices.size(); i += 6) {
+            CHECK(close(center_x(vertices, i), 40.0f + 20.0f * static_cast<float>(i / 6)));
+            CHECK(vertices[i].opacity > 0 && vertices[i].opacity < 0.02f);
+        }
+        trail.update(1.081, c);
+        trail.build(1.081, c, bounds, vertices);
+        CHECK(vertices.empty());
+    }
+
+    // The same time clipping keeps a fading ribbon from disappearing early.
+    c.mode = ct::TrailMode::Ribbon;
+    ct::TrailModel ribbon;
+    ribbon.add({{0, 100}, 0}, c); ribbon.add({{100, 100}, 0.08}, c);
+    ribbon.update(1.025, c);
+    ribbon.build(1.025, c, bounds, vertices);
+    CHECK(!vertices.empty());
+    ribbon.update(1.081, c);
+    ribbon.build(1.081, c, bounds, vertices);
+    CHECK(vertices.empty());
+}
+
+void stroke_spacing_and_clipping() {
+    ct::Config c;
+    c.fade_duration_ms = 1500; c.max_trail_length_px = 10000; c.particle_spacing_px = 20;
+    c.speed_sensitivity = 0; c.glow_enabled = false;
+    const ct::DesktopBounds bounds{0, 0, 1920, 1080};
+    std::vector<ct::Vertex> single_vertices, many_vertices;
+    auto center_x = [](const std::vector<ct::Vertex>& v, std::size_t i) {
+        return (v[i].x + v[i + 1].x) / 2;
+    };
+    // Even at grid boundaries, packet subdivision must neither duplicate nor
+    // shift marks. The first mark is anchored to the start of the stroke.
+    for (ct::TrailMode style : {ct::TrailMode::Dotted, ct::TrailMode::Pixel, ct::TrailMode::Sparkle}) {
+        c.mode = style;
+        ct::TrailModel single, many;
+        single.add({{0, 100}, 0}, c); single.add({{200, 100}, 0.02}, c);
+        for (int i = 0; i <= 200; ++i)
+            many.add({{static_cast<float>(i), 100}, i * 0.0001}, c);
+        single.build(0.02, c, bounds, single_vertices);
+        many.build(0.02, c, bounds, many_vertices);
+        const std::size_t expected = style == ct::TrailMode::Sparkle ? 3 : 11;
+        CHECK(single_vertices.size() == expected * 6);
+        CHECK(single_vertices.size() == many_vertices.size());
+        for (std::size_t i = 0; i < single_vertices.size() && i < many_vertices.size(); ++i) {
+            CHECK(close(single_vertices[i].x, many_vertices[i].x));
+            CHECK(close(single_vertices[i].y, many_vertices[i].y));
+            CHECK(close(single_vertices[i].opacity, many_vertices[i].opacity));
+            CHECK(single_vertices[i].kind == many_vertices[i].kind);
+        }
+    }
+
+    // The new stroke starts a fresh grid after a pause or a cursor warp.
+    c.mode = ct::TrailMode::Dotted; c.particle_spacing_px = 40;
+    ct::TrailModel restarts;
+    restarts.add({{0, 100}, 0}, c); restarts.add({{10, 100}, 0.01}, c);
+    restarts.add({{110, 100}, 0.3}, c);
+    restarts.add({{10000, 100}, 0.31}, c); restarts.add({{10085, 100}, 0.32}, c);
+    restarts.build(0.32, c, bounds, single_vertices);
+    const float centers[] = {0, 10, 50, 90, 10000, 10040, 10080};
+    CHECK(single_vertices.size() == std::size(centers) * 6);
+    for (std::size_t i = 0; i < std::size(centers) && i * 6 + 1 < single_vertices.size(); ++i)
+        CHECK(close(center_x(single_vertices, i * 6), centers[i]));
+
+    // Shortening the path or changing spacing retains the original stroke grid.
+    c.max_trail_length_px = 100;
+    ct::TrailModel clipped;
+    clipped.add({{0, 100}, 0}, c); clipped.add({{300, 100}, 0.01}, c);
+    clipped.build(0.01, c, bounds, single_vertices);
+    CHECK(single_vertices.size() == 3 * 6);
+    for (std::size_t i = 0; i + 1 < single_vertices.size(); i += 6)
+        CHECK(close(center_x(single_vertices, i), 200.0f + 40.0f * static_cast<float>(i / 6)));
+    c.particle_spacing_px = 30;
+    clipped.build(0.01, c, bounds, single_vertices);
+    CHECK(single_vertices.size() == 4 * 6);
+    for (std::size_t i = 0; i + 1 < single_vertices.size(); i += 6)
+        CHECK(close(center_x(single_vertices, i), 210.0f + 30.0f * static_cast<float>(i / 6)));
+
+    // Repeated frame updates and a single update clip the same portion of the
+    // path. Clipping must never connect across an expired stroke/warp boundary.
+    c.fade_duration_ms = 1000; c.max_trail_length_px = 10000; c.particle_spacing_px = 20;
+    ct::TrailModel once, repeated;
+    once.add({{0, 100}, 0}, c); once.add({{100, 100}, 0.08}, c);
+    repeated.add({{0, 100}, 0}, c); repeated.add({{100, 100}, 0.08}, c);
+    once.update(1.025, c);
+    for (int i = 1; i <= 25; ++i) repeated.update(1.0 + i * 0.001, c);
+    once.build(1.025, c, bounds, single_vertices);
+    repeated.build(1.025, c, bounds, many_vertices);
+    CHECK(single_vertices.size() == many_vertices.size() && single_vertices.size() == 4 * 6);
+    for (std::size_t i = 0; i < single_vertices.size() && i < many_vertices.size(); ++i) {
+        CHECK(close(single_vertices[i].x, many_vertices[i].x, 0.001f));
+        CHECK(close(single_vertices[i].opacity, many_vertices[i].opacity, 0.0001f));
+    }
+    ct::TrailModel warp;
+    warp.add({{0, 100}, 0}, c); warp.add({{100, 100}, 0.05}, c); warp.add({{10000, 100}, 0.07}, c);
+    warp.update(1.06, c);
+    warp.build(1.06, c, bounds, single_vertices);
+    CHECK(single_vertices.empty());
+
+    // The bounded sprite budget must include one start mark per stroke, not
+    // just the maximum spatial length divided by the minimum spacing.
+    c.fade_duration_ms = 1500; c.particle_spacing_px = 4;
+    ct::TrailModel many_strokes;
+    constexpr int stroke_count = 1023;
+    double time = 0;
+    for (int i = 0; i < stroke_count; ++i) {
+        const float start = i % 2 ? 10000.0f : 0.0f;
+        many_strokes.add({{start, 100}, time}, c); time += 0.0005;
+        many_strokes.add({{start + 8.5f, 100}, time}, c); time += 0.0005;
+    }
+    many_strokes.update(time, c);
+    many_strokes.build(time, c, bounds, single_vertices);
+    CHECK(many_strokes.point_count() <= 2048);
+    CHECK(single_vertices.size() == static_cast<std::size_t>(stroke_count) * 3 * 6);
+    if (single_vertices.size() >= 6) CHECK(close(center_x(single_vertices, single_vertices.size() - 6), 8));
+}
+
+void packet_rate_spacing_properties() {
+    std::uint32_t random_state = 123456789u;
+    auto next = [&] {
+        random_state ^= random_state << 13; random_state ^= random_state >> 17; random_state ^= random_state << 5;
+        return random_state;
+    };
+    for (int trial = 0; trial < 2000; ++trial) {
+        ct::Config c; c.mode = ct::TrailMode::Dotted; c.fade_duration_ms = 1000; c.speed_sensitivity = 0;
+        c.glow_enabled = false; c.max_trail_length_px = 10000; c.particle_spacing_px = 4 + static_cast<int>(next() % 97);
+        const float distance = 100.0f + static_cast<float>(next() % 500);
+        const int packets = 2 + static_cast<int>(next() % 250);
+        ct::TrailModel one_packet, many_packets;
+        one_packet.add({{0, 100}, 0}, c); one_packet.add({{distance, 100}, 0.08}, c);
+        many_packets.add({{0, 100}, 0}, c);
+        for (int i = 1; i <= packets; ++i) {
+            const float x = distance * (static_cast<float>(i) / packets);
+            many_packets.add({{x, 100}, 0.08 * static_cast<double>(x) / distance}, c);
+        }
+        const double now = next() % 3 == 0 ? 0.08 : 1.0 + static_cast<double>(next() % 79) / 1000.0;
+        one_packet.update(now, c); many_packets.update(now, c);
+        std::vector<ct::Vertex> one, many;
+        one_packet.build(now, c, {0, 0, 1920, 1080}, one);
+        many_packets.build(now, c, {0, 0, 1920, 1080}, many);
+        bool equivalent = one.size() == many.size();
+        for (std::size_t i = 0; equivalent && i < one.size(); ++i)
+            equivalent = close(one[i].x, many[i].x, 0.002f) && close(one[i].opacity, many[i].opacity, 0.0002f);
+        if (!equivalent) std::cerr << "Packet-spacing trial " << trial << " failed\n";
+        CHECK(equivalent);
+    }
+}
+
 void pulse_rings() {
     ct::Config c; c.mode = ct::TrailMode::None; c.fade_duration_ms = 1000; c.pulse_rings_enabled = true;
     ct::TrailModel model;
@@ -578,7 +778,10 @@ void particles() {
 }
 }  // namespace
 int main() {
-    configuration(); startup_template(); hotkeys(); file_io(); ring(); input_stroke_restart(); splines_and_trail(); accessibility_and_length(); trail_styles_and_motion(); pulse_rings(); particles();
+    configuration(); startup_template(); hotkeys(); file_io(); ring(); input_stroke_restart();
+    splines_and_trail(); accessibility_and_length(); trail_styles_and_motion();
+    short_strokes_and_fade_continuity(); stroke_spacing_and_clipping(); packet_rate_spacing_properties();
+    pulse_rings(); particles();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "All CursorTrail core checks passed.\n";
     return 0;

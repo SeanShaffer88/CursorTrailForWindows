@@ -10,7 +10,8 @@ constexpr std::size_t kMaxPoints = 2048;
 constexpr std::size_t kMaxParticles = 768;
 constexpr std::size_t kMaxRings = 64;
 constexpr std::size_t kMaxCenters = 30000;
-constexpr std::size_t kMaxPathSprites = 3000;
+// 10,000 px at 4 px spacing plus a mark per retained stroke remains bounded.
+constexpr std::size_t kMaxPathSprites = 4096;
 
 Vec2 vec_add(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
 Vec2 sub(Vec2 a, Vec2 b) { return {a.x - b.x, a.y - b.y}; }
@@ -86,7 +87,7 @@ void TrailModel::emit(Vec2 from, Vec2 to, double time, float speed, double path_
 void TrailModel::add(TrailSample sample, const Config& config) {
     if (!std::isfinite(sample.position.x) || !std::isfinite(sample.position.y) || !std::isfinite(sample.seconds)) return;
     if (points_.empty()) {
-        points_.push_back({sample.position, sample.seconds, 0, true, path_distance_});
+        points_.push_back({sample.position, sample.seconds, 0, true, path_distance_, path_distance_});
         return;
     }
     Point previous = points_.back();
@@ -96,13 +97,14 @@ void TrailModel::add(TrailSample sample, const Config& config) {
     if (distance < 0.01f) return;
     // A large cursor warp is not a physical flick and should not draw across the desktop.
     if (distance > 4096.0f) {
-        points_.push_back({sample.position, sample.seconds, 0, true, path_distance_});
+        points_.push_back({sample.position, sample.seconds, 0, true, path_distance_, path_distance_});
         emission_ = 0;
     } else {
         // A fresh stroke after a pause begins at the last known cursor position without
         // connecting to the old, still-fading stroke.
         if (dt > 0.10) {
-            previous = {previous.pos, sample.seconds - std::min(1.0 / 120.0, dt / 2), 0, true, path_distance_};
+            previous = {previous.pos, sample.seconds - std::min(1.0 / 120.0, dt / 2), 0, true,
+                        path_distance_, path_distance_};
             points_.push_back(previous);
             dt = sample.seconds - previous.time;
             emission_ = 0;
@@ -111,10 +113,11 @@ void TrailModel::add(TrailSample sample, const Config& config) {
         const float smoothed = std::min(6000.0f, previous.speed * 0.25f + instantaneous * 0.75f);
         const double path_start = path_distance_;
         path_distance_ += distance;
-        points_.push_back({sample.position, sample.seconds, smoothed, false, path_distance_});
+        points_.push_back({sample.position, sample.seconds, smoothed, false, path_distance_, previous.stroke_start_distance});
         emit(previous.pos, sample.position, sample.seconds, smoothed, path_start, config);
     }
     while (points_.size() > kMaxPoints) points_.pop_front();
+    if (!points_.empty()) points_.front().break_before = true;
     trim_length(config);
 }
 
@@ -148,7 +151,25 @@ void TrailModel::pulse(Vec2 position, double time, const Config& config) {
 
 void TrailModel::update(double now, const Config& config) {
     const double lifetime = std::clamp(config.fade_duration_ms, 100, 1500) / 1000.0;
-    while (!points_.empty() && now - points_.front().time >= lifetime) points_.pop_front();
+    const double cutoff = now - lifetime;
+    while (points_.size() > 1 && points_[1].time <= cutoff) points_.pop_front();
+    if (!points_.empty() && points_.front().time <= cutoff) {
+        if (points_.size() > 1 && !points_[1].break_before && points_[1].time > points_.front().time) {
+            // Keep the live part of a segment when its first sample expires.
+            // Otherwise newer marks and ribbon geometry vanish with that sample.
+            Point& start = points_.front();
+            const Point& end = points_[1];
+            const double fraction = std::clamp((cutoff - start.time) / (end.time - start.time), 0.0, 1.0);
+            const float t = static_cast<float>(fraction);
+            start.pos = mix(start.pos, end.pos, t);
+            start.speed = mix(start.speed, end.speed, t);
+            start.path_distance += (end.path_distance - start.path_distance) * fraction;
+            start.time = cutoff;
+        } else {
+            points_.pop_front();
+        }
+    }
+    if (!points_.empty()) points_.front().break_before = true;
     if (!config.sparks_enabled) { particles_.clear(); emission_ = 0; }
     else particles_.erase(std::remove_if(particles_.begin(), particles_.end(), [=](const Particle& p) {
         return now - p.born >= lifetime * p.life_scale;
@@ -242,29 +263,41 @@ void TrailModel::build(double now, const Config& config, DesktopBounds bounds, s
         }
     }
 
-    // Place marks by accumulated physical path length, not by raw-input packet
-    // count, so spacing stays stable across mouse polling and render rates.
+    // Each stroke has its own distance grid. Its first mark appears as soon as
+    // movement begins, and later marks stay stable across raw-input packet rates.
     const bool path_sprites = config.mode == TrailMode::Dotted || config.mode == TrailMode::Pixel ||
                               (config.mode == TrailMode::Sparkle && config.sparks_enabled);
     if (path_sprites) {
         const float spacing = static_cast<float>(std::clamp(config.particle_spacing_px, 4, 100)) *
                               (config.mode == TrailMode::Sparkle ? 4.0f : 1.0f);
         const float kind = config.mode == TrailMode::Dotted ? 2.0f : config.mode == TrailMode::Pixel ? 3.0f : 1.0f;
+        auto mark = [&](const Point& a, const Point& b, float t) {
+            const float age = static_cast<float>(std::max(0.0, now - (a.time + (b.time - a.time) * t)));
+            const float fade = std::pow(unit(1.0f - age / lifetime), 1.35f);
+            const float velocity = speed_scale(mix(a.speed, b.speed, t), config.speed_sensitivity);
+            float radius = size * 0.5f;
+            if (kind == 2.0f) radius *= 1.0f + glow * 0.6f;
+            if (kind == 1.0f) radius *= 1.2f + glow * 0.5f;
+            sprite(mix(a.pos, b.pos, t), radius, fade * (0.55f + 0.45f * velocity), kind);
+        };
         std::size_t count = 0;
         for (std::size_t i = 0; i + 1 < points_.size() && count < kMaxPathSprites; ++i) {
             const Point& a = points_[i]; const Point& b = points_[i + 1];
             const double span = b.path_distance - a.path_distance;
             if (b.break_before || span <= 0.0001) continue;
-            double grid = (std::floor(a.path_distance / spacing) + 1.0) * spacing;
-            for (; grid <= b.path_distance + 0.00001 && count < kMaxPathSprites; grid += spacing, ++count) {
+            // Use the same distance tolerance at both ends of a segment. A mark
+            // accepted at the previous endpoint must not be emitted a second time.
+            constexpr double grid_epsilon = 0.00001;
+            const double distance = a.path_distance - a.stroke_start_distance;
+            const double phase = distance / spacing;
+            if (a.break_before && std::abs(distance - std::round(phase) * spacing) <= grid_epsilon) {
+                mark(a, b, 0);
+                ++count;
+            }
+            double grid = a.stroke_start_distance + (std::floor((distance + grid_epsilon) / spacing) + 1.0) * spacing;
+            for (; grid <= b.path_distance + grid_epsilon && count < kMaxPathSprites; grid += spacing, ++count) {
                 const float t = unit(static_cast<float>((grid - a.path_distance) / span));
-                const float age = static_cast<float>(std::max(0.0, now - (a.time + (b.time - a.time) * t)));
-                const float fade = std::pow(unit(1.0f - age / lifetime), 1.35f);
-                const float velocity = speed_scale(mix(a.speed, b.speed, t), config.speed_sensitivity);
-                float radius = size * 0.5f;
-                if (kind == 2.0f) radius *= 1.0f + glow * 0.6f;
-                if (kind == 1.0f) radius *= 1.2f + glow * 0.5f;
-                sprite(mix(a.pos, b.pos, t), radius, fade * (0.55f + 0.45f * velocity), kind);
+                mark(a, b, t);
             }
         }
     }
