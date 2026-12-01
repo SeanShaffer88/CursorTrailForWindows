@@ -24,7 +24,7 @@ The app is portable by default: it runs as the current user without elevation, d
 
 Requires 64-bit Windows 11, desktop composition, and a Direct3D 11-capable hardware GPU (feature level 10.0 or later). Windows' own Direct3D, DirectComposition, DWM, shader compiler (`D3DCompiler_47.dll`), and Universal CRT components are used; no separately installed runtime or third-party libraries are needed.
 
-> The published **v1.1.0** release includes the additional trail styles, reduced-effects, startup, and recovery controls. The current source also improves short strokes and fade continuity and starts fresh installations with the subtle profile; the checked-in `release/CursorTrail.exe` is built from this source. Published release assets have not been changed.
+> **v1.2.0** adds the subtle first-run profile, the Expressive preset, and improvements to short strokes and fade continuity. The checked-in `release/CursorTrail.exe` is an unsigned cross-build of this source; existing v1.1.0 release assets remain unchanged.
 
 ## Controls, accessibility, and presets
 
