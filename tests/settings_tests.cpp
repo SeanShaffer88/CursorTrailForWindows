@@ -101,18 +101,19 @@ int main() {
         click(window, 210, 575); CHECK(delegate.config.sparks_enabled);
         click(window, 410, 388); CHECK(delegate.config.max_trail_length_px == ct::kMaxTrailLengthPx);
         click(window, 320, 90); // styles and motion
+        click(window, 120, 322); CHECK(delegate.config.mode == ct::TrailMode::None);
         click(window, 320, 132); CHECK(delegate.config.mode == ct::TrailMode::Dotted);
-        click(window, 410, 360); CHECK(delegate.config.particle_size_px == 32);
-        click(window, 30, 416); CHECK(delegate.config.particle_spacing_px == 4);
-        click(window, 30, 472); CHECK(delegate.config.speed_sensitivity == 0);
-        click(window, 220, 540); CHECK(delegate.config.pulse_rings_enabled);
+        click(window, 410, 400); CHECK(delegate.config.particle_size_px == 32);
+        click(window, 30, 456); CHECK(delegate.config.particle_spacing_px == 4);
+        click(window, 30, 512); CHECK(delegate.config.speed_sensitivity == 0);
+        click(window, 220, 580); CHECK(delegate.config.pulse_rings_enabled);
         click(window, 220, 760); // back to main settings
 
         // Navigate the style selector and its controls using only the keyboard.
         settings.show();
         for (int i = 0; i < 4; ++i) key(window, VK_TAB); // Styles and motion
         key(window, VK_RETURN); // focused Dotted style
-        for (int i = 0; i < 9; ++i) key(window, VK_TAB); // particle size
+        for (int i = 0; i < 10; ++i) key(window, VK_TAB); // particle size
         key(window, VK_HOME); CHECK(delegate.config.particle_size_px == 2);
         key(window, VK_TAB); key(window, VK_END); CHECK(delegate.config.particle_spacing_px == 100);
         key(window, VK_TAB); key(window, VK_END); CHECK(delegate.config.speed_sensitivity == 2);

@@ -312,6 +312,7 @@ const char* mode_name(TrailMode mode) {
         case TrailMode::Ink: return "Ink";
         case TrailMode::Pixel: return "Pixel";
         case TrailMode::Sparkle: return "Sparkle";
+        case TrailMode::None: return "None";
     }
     return "Hybrid";
 }

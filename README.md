@@ -30,7 +30,7 @@ Requires 64-bit Windows 11, desktop composition, and a Direct3D 11-capable hardw
 
 * Select the quick **Ribbon**, **Sparks**, or **Hybrid** buttons, or open **Styles** for the full selection and motion controls. Adjust duration, thickness, glow intensity, and **maximum trail length** (100–10,000 physical pixels). The length caps the recent sampled pointer path, not a rectangular clipping radius: smoothing and drifting particles can extend outside that distance. Reducing the limit trims the existing trail immediately.
 * In **Styles**, adjust dot/particle size, spacing (larger values mean lower density), and speed sensitivity. A sensitivity of **0** makes the speed-controlled width and brightness steady; **1** matches the original response and **2** emphasizes the difference between slow and fast movement. Duration controls the fade; primary/core colors and glow are on the main page. Pixel and ink deliberately keep their crisp or soft look rather than adding a halo.
-* **Pulse rings on click** is an independent, off-by-default switch in Styles. Mouse-button presses produce an expanding, fading ring even when the cursor is stationary, without intercepting the click. Ring color, size, and fade use the primary color, particle size, and duration settings. This is a click trigger, not an automatic interval.
+* **Pulse rings on click** is an independent, off-by-default switch in Styles. Mouse-button presses produce an expanding, fading ring even when the cursor is stationary, without intercepting the click. Choose **No trail** to use rings alone. Ring color, size, and fade use the primary color, particle size, and duration settings. This is a click trigger, not an automatic interval.
 * Switch **Glow** or **Sparks** off independently. With sparks off, Hybrid draws only a ribbon and Sparks and Sparkle fall back to a ribbon. Dots, pixels, orbits, and optional click rings are independent of that switch. Glow intensity is retained while glow is off.
 * Choose **Reduced effects** in settings or the tray's Quick presets. It switches to Ribbon, disables glow, sparks, and rings, sets speed sensitivity to 0, duration to 150 ms, thickness to 4 px, and length to 300 px. It keeps your colors, pause state, idle-sleep preference, and shortcut.
 * The other quick presets are **Crimson Arc**, **Arcane Violet**, **Fel Emerald**, **Solar Gold**, and **Frost Ribbon**. They change the effect's appearance but retain the accessibility switches, ring setting, speed sensitivity, and length limit, as well as the pause state, idle preference, and shortcut. To get effects back after Reduced effects, turn Glow/Sparks back on or use Restore defaults.
@@ -51,6 +51,7 @@ Requires 64-bit Windows 11, desktop composition, and a Direct3D 11-capable hardw
 | Sparkle trail | Sparse, fading starbursts. |
 | Sparks | Drifting spark particles. |
 | Hybrid | Ribbon and sparks together. |
+| No trail | Suppresses the movement trail; optional click rings can still be shown. |
 
 ### Keyboard navigation
 
@@ -91,7 +92,7 @@ The default `config.json` is equivalent to:
 
 | Key | Accepted values |
 | --- | --- |
-| `mode` | `Ribbon`, `Sparks`, `Hybrid`, `Dotted`, `Orbit`, `Comet`, `Neon`, `Ink`, `Pixel`, or `Sparkle` |
+| `mode` | `Ribbon`, `Sparks`, `Hybrid`, `Dotted`, `Orbit`, `Comet`, `Neon`, `Ink`, `Pixel`, `Sparkle`, or `None` |
 | `primary_color`, `core_color` | `#RRGGBB` hex strings |
 | `fade_duration_ms` | Integer from 100 through 1500 |
 | `max_thickness_px` | Number from 2.0 through 32.0, in physical desktop pixels |
@@ -159,7 +160,7 @@ The following checks require an interactive Windows 11 x64 desktop and have **no
 | Focus and keyboard | Type in another app while moving the pointer; open settings, traverse every control with Tab/Shift+Tab, adjust sliders with arrows/Home/End, edit a color, use Esc, and try the global shortcut. | Moving the pointer never steals focus; settings accept keyboard input with a visible focus indicator; closing them leaves the overlay non-activating. |
 | Display and DPI | Move between monitors with different scaling/refresh rates and negative origins; change scale or orientation and connect/disconnect a monitor while running. Move settings between monitors. | The trail follows the pointer across the virtual desktop; the overlay resizes/repositions without artifacts, and settings remain usable. |
 | Styles and motion | Try each style; vary dot size, spacing, duration, color, glow, and speed sensitivity. Compare slow and fast movement. | Styles are visibly distinct; dots remain evenly spaced, settings apply and persist, and zero sensitivity removes speed-driven width/brightness changes. |
-| Click rings | Turn rings on in Styles, click without moving and then while dragging; turn rings off. | An expanding ring appears on a mouse-button press without blocking the underlying click; it fades and stops when disabled. |
+| Click rings | Turn rings on in Styles, click without moving and then while dragging; select No trail, then turn rings off. | An expanding ring appears on a mouse-button press without blocking the underlying click, including with No trail; it fades and stops when disabled. |
 | Reduced effects | Enable rings, apply Reduced effects from settings and the tray, toggle glow/sparks separately, change length, then restart. Try Sparks and Sparkle with sparks off. | Reduced settings take effect immediately and persist; rings, glow, and sparks are off; Sparks and Sparkle fall back to a ribbon. |
 | Defaults and shortcut conflict | Take the default shortcut in another app, set a different CursorTrail shortcut, and use Restore defaults; repeat with the default shortcut free. | Confirmation precedes reset; an unavailable default produces a warning and preserves the old shortcut when possible; the free default registers successfully. Startup is unchanged. |
 | Recovery and folder action | Use Open config folder, exit, corrupt `config.json`, restart, change one setting, and inspect the adjacent files. Repeat after temporarily removing the main config. | The valid backup is used automatically; the malformed original is preserved as a unique `.invalid` copy before replacement; a missing main file is restored from a valid backup. |

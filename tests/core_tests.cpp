@@ -467,7 +467,7 @@ void trail_styles_and_motion() {
         model.add({{0, 100}, 0}, style); model.add({{200, 100}, 0.01}, style);
         std::vector<ct::Vertex> v;
         model.build(0.01, style, bounds, v);
-        CHECK(!v.empty());
+        if (style.mode == ct::TrailMode::None) CHECK(v.empty()); else CHECK(!v.empty());
         auto has = [&](float kind) {
             for (const auto& vertex : v) if (vertex.kind == kind) return true;
             return false;
@@ -482,6 +482,7 @@ void trail_styles_and_motion() {
             case ct::TrailMode::Ink: CHECK(has(4)); break;
             case ct::TrailMode::Pixel: CHECK(has(3)); break;
             case ct::TrailMode::Sparkle: CHECK(has(1) && !has(0)); break;
+            case ct::TrailMode::None: CHECK(v.empty()); break;
         }
         for (const auto& vertex : v)
             CHECK(std::isfinite(vertex.x) && std::isfinite(vertex.y) && vertex.opacity >= 0 && vertex.opacity <= 1);
@@ -501,7 +502,7 @@ void trail_styles_and_motion() {
 }
 
 void pulse_rings() {
-    ct::Config c; c.fade_duration_ms = 1000; c.pulse_rings_enabled = true;
+    ct::Config c; c.mode = ct::TrailMode::None; c.fade_duration_ms = 1000; c.pulse_rings_enabled = true;
     ct::TrailModel model;
     model.pulse({50, 60}, 1.0, c); // no movement is necessary
     CHECK(model.pulse_count() == 1 && model.point_count() == 0);

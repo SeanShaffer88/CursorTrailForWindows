@@ -8,8 +8,8 @@
 
 namespace ct {
 
-enum class TrailMode { Ribbon, Sparks, Hybrid, Dotted, Orbit, Comet, Neon, Ink, Pixel, Sparkle };
-inline constexpr int kTrailModeCount = 10;
+enum class TrailMode { Ribbon, Sparks, Hybrid, Dotted, Orbit, Comet, Neon, Ink, Pixel, Sparkle, None };
+inline constexpr int kTrailModeCount = 11;
 
 struct Color {
     std::uint8_t r = 0, g = 0, b = 0;

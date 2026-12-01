@@ -91,16 +91,16 @@ const Box kModeButtons[3] = {{28, 111, 150, 145}, {159, 111, 281, 145}, {290, 11
 constexpr Box kStylesEntry = {228, 74, 412, 104};
 const int kEffectSliders[4] = {220, 276, 332, 388};
 const int kRgbSliders[3] = {379, 435, 491};
-const int kStyleSliders[3] = {360, 416, 472};
-constexpr Box kStyleRings = {28, 516, 412, 567};
+const int kStyleSliders[3] = {400, 456, 512};
+constexpr Box kStyleRings = {28, 556, 412, 607};
 constexpr Box kStyleDone = {16, 738, 424, 782};
 constexpr TrailMode kStyleModes[kTrailModeCount] = {
     TrailMode::Ribbon, TrailMode::Dotted, TrailMode::Orbit, TrailMode::Comet, TrailMode::Neon,
-    TrailMode::Ink, TrailMode::Pixel, TrailMode::Sparkle, TrailMode::Sparks, TrailMode::Hybrid
+    TrailMode::Ink, TrailMode::Pixel, TrailMode::Sparkle, TrailMode::Sparks, TrailMode::Hybrid, TrailMode::None
 };
 const wchar_t* const kStyleNames[kTrailModeCount] = {
     L"Ribbon", L"Dotted path", L"Orbiting", L"Comet", L"Neon tube",
-    L"Ink / brush", L"Pixel trail", L"Sparkle trail", L"Sparks", L"Hybrid"
+    L"Ink / brush", L"Pixel trail", L"Sparkle trail", L"Sparks", L"Hybrid", L"No trail"
 };
 Box style_box(int i) {
     const int left = i % 2 ? 228 : 28, top = 116 + (i / 2) * 38;
@@ -279,6 +279,8 @@ void Settings::paint(HDC dc) {
             p.text(box, kStyleNames[i], 11, selected ? RGB(255, 204, 190) : kText, FW_SEMIBOLD,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
+        p.text({228, 306, 412, 338}, L"RINGS CAN BE USED ALONE", 9, kMuted, FW_SEMIBOLD,
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         const wchar_t* labels[] = {L"DOT / PARTICLE SIZE", L"SPACING (LESS DENSE →)", L"SPEED SENSITIVITY"};
         const float values[] = {(c.particle_size_px - 2) / 30.0f, (c.particle_spacing_px - 4) / 96.0f,
                                 c.speed_sensitivity / 2.0f};
@@ -294,12 +296,12 @@ void Settings::paint(HDC dc) {
             p.slider(y, values[i]);
         }
         p.round(kStyleRings, kRaised, keyboard_focus_ && focus_ == kStyleRingsFocus ? kText : c.pulse_rings_enabled ? kRed : kBorder, 7);
-        p.text({40, 520, 280, 542}, L"Pulse rings on click", 12, kText, FW_SEMIBOLD);
-        p.text({40, 542, 305, 561}, L"Independent of the trail style", 10, kMuted);
-        p.text({325, 521, 400, 561}, c.pulse_rings_enabled ? L"ON" : L"OFF", 11, kText, FW_BOLD,
+        p.text({40, 560, 280, 582}, L"Pulse rings on click", 12, kText, FW_SEMIBOLD);
+        p.text({40, 582, 305, 601}, L"Independent of the trail style", 10, kMuted);
+        p.text({325, 561, 400, 601}, c.pulse_rings_enabled ? L"ON" : L"OFF", 11, kText, FW_BOLD,
                DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        p.text({30, 585, 410, 606}, L"Sparkle and Sparks use the Sparks switch.", 11, kMuted);
-        p.text({30, 609, 410, 630}, L"Zero speed sensitivity keeps the width steady.", 11, kMuted);
+        p.text({30, 625, 410, 646}, L"Sparkle and Sparks use the Sparks switch.", 11, kMuted);
+        p.text({30, 649, 410, 670}, L"Zero speed sensitivity keeps the width steady.", 11, kMuted);
         p.round(kStyleDone, kDeepRed, keyboard_focus_ && focus_ == kStyleDoneFocus ? kText : kRed, 8);
         p.text(kStyleDone, L"DONE", 11, kText, FW_BOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         p.text({16, 786, 424, 806}, L"Tab: navigate  ·  Arrows: adjust  ·  Enter: select  ·  Esc: back", 9, kMuted,
