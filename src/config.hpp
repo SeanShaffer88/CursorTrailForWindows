@@ -1,0 +1,58 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace ct {
+
+enum class TrailMode { Ribbon, Sparks, Hybrid };
+
+struct Color {
+    std::uint8_t r = 0, g = 0, b = 0;
+    friend bool operator==(const Color&, const Color&) = default;
+};
+
+struct Hotkey {
+    enum Modifier : unsigned { Ctrl = 1, Alt = 2, Shift = 4, Win = 8 };
+    unsigned modifiers = 0;
+    unsigned key = 0;  // ASCII letters/digits or the Win32 virtual-key value for F1–F24.
+    friend bool operator==(const Hotkey&, const Hotkey&) = default;
+};
+
+struct Config {
+    TrailMode mode = TrailMode::Hybrid;
+    Color primary{0xfb, 0x49, 0x34};
+    Color core{0xff, 0xf5, 0xe4};
+    int fade_duration_ms = 350;
+    float max_thickness_px = 12.0f;
+    float glow_intensity = 1.2f;
+    bool idle_fps_sleep = true;
+    bool enabled = true;
+    std::string toggle_hotkey = "Ctrl+Alt+T";
+};
+
+enum class Preset { CrimsonArc, ArcaneViolet, FelEmerald, SolarGold, FrostRibbon };
+
+std::string color_hex(Color color);
+std::optional<Color> parse_color(std::string_view text);
+std::optional<Hotkey> parse_hotkey(std::string_view text);
+std::string format_hotkey(Hotkey hotkey);
+const char* mode_name(TrailMode mode);
+void apply_preset(Config& config, Preset preset);
+
+// Parsing is transactional: on an error, 'out' is not changed.
+bool parse_config(std::string_view json, Config& out, std::string& error);
+std::string serialize_config(const Config& config);
+
+enum class LoadStatus { Loaded, Missing, Invalid, IoError };
+struct LoadResult {
+    LoadStatus status;
+    std::string error;
+};
+LoadResult load_config(const std::filesystem::path& path, Config& out);
+bool save_config(const std::filesystem::path& path, const Config& config, std::string& error);
+
+}  // namespace ct

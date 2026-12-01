@@ -1,0 +1,14 @@
+/build/
+/out/
+/target/
+*.exe
+*.obj
+*.o
+*.res
+*.pdb
+*.ilk
+config.json
+config.json.tmp
+# The requested portable deliverable is deliberately included.
+!/release/CursorTrail.exe
+!/release/config.json

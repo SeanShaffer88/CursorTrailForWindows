@@ -1,0 +1,3 @@
+#include "src/resource.h"
+IDI_CURSORTRAIL ICON "assets/cursortrail.ico"
+1 24 "app.manifest"
