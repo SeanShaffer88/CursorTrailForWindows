@@ -305,6 +305,14 @@ const char* mode_name(TrailMode mode) {
         case TrailMode::Ribbon: return "Ribbon";
         case TrailMode::Sparks: return "Sparks";
         case TrailMode::Hybrid: return "Hybrid";
+        case TrailMode::Dotted: return "Dotted";
+        case TrailMode::Orbit: return "Orbit";
+        case TrailMode::Comet: return "Comet";
+        case TrailMode::Neon: return "Neon";
+        case TrailMode::Ink: return "Ink";
+        case TrailMode::Pixel: return "Pixel";
+        case TrailMode::Sparkle: return "Sparkle";
+        case TrailMode::None: return "None";
     }
     return "Hybrid";
 }
@@ -326,6 +334,10 @@ void apply_preset(Config& c, Preset preset) {
         case Preset::FrostRibbon:
             c.mode = TrailMode::Ribbon; c.primary = {131, 211, 255}; c.core = {232, 249, 255};
             c.fade_duration_ms = 500; c.max_thickness_px = 9; c.glow_intensity = 1.1f; break;
+        case Preset::ReducedEffects:
+            // Keep the user's colors, hotkey, enabled state, and idle preference.
+            c.mode = TrailMode::Ribbon; c.glow_enabled = false; c.sparks_enabled = false; c.pulse_rings_enabled = false;
+            c.fade_duration_ms = 150; c.max_thickness_px = 4; c.max_trail_length_px = 300; c.speed_sensitivity = 0; break;
     }
 }
 
@@ -339,11 +351,14 @@ bool parse_config(std::string_view text, Config& out, std::string& error) {
         auto it = root.object.find(name); return it == root.object.end() ? nullptr : &it->second;
     };
     if (auto p = get("mode")) {
-        if (p->type != Json::Type::String) { error = "mode must be Ribbon, Sparks, or Hybrid"; return false; }
-        if (p->string == "Ribbon") candidate.mode = TrailMode::Ribbon;
-        else if (p->string == "Sparks") candidate.mode = TrailMode::Sparks;
-        else if (p->string == "Hybrid") candidate.mode = TrailMode::Hybrid;
-        else { error = "mode must be Ribbon, Sparks, or Hybrid"; return false; }
+        bool found = false;
+        if (p->type == Json::Type::String) {
+            for (int i = 0; i < kTrailModeCount; ++i) {
+                const auto mode = static_cast<TrailMode>(i);
+                if (p->string == mode_name(mode)) { candidate.mode = mode; found = true; break; }
+            }
+        }
+        if (!found) { error = "mode must be a supported trail style"; return false; }
     }
     auto read_color = [&](const char* name, Color& target) {
         auto p = get(name); if (!p) return true;
@@ -362,18 +377,30 @@ bool parse_config(std::string_view text, Config& out, std::string& error) {
         target = p->number; return true;
     };
     double fade = candidate.fade_duration_ms, thickness = candidate.max_thickness_px, glow = candidate.glow_intensity;
+    double length = candidate.max_trail_length_px, size = candidate.particle_size_px, spacing = candidate.particle_spacing_px;
+    double sensitivity = candidate.speed_sensitivity;
     if (!read_number("fade_duration_ms", 100, 1500, fade, true) ||
         !read_number("max_thickness_px", 2, 32, thickness, false) ||
-        !read_number("glow_intensity", 0, 2, glow, false)) return false;
+        !read_number("glow_intensity", 0, 2, glow, false) ||
+        !read_number("max_trail_length_px", kMinTrailLengthPx, kMaxTrailLengthPx, length, true) ||
+        !read_number("particle_size_px", 2, 32, size, true) ||
+        !read_number("particle_spacing_px", 4, 100, spacing, true) ||
+        !read_number("speed_sensitivity", 0, 2, sensitivity, false)) return false;
     candidate.fade_duration_ms = static_cast<int>(fade);
     candidate.max_thickness_px = static_cast<float>(thickness);
     candidate.glow_intensity = static_cast<float>(glow);
+    candidate.max_trail_length_px = static_cast<int>(length);
+    candidate.particle_size_px = static_cast<int>(size);
+    candidate.particle_spacing_px = static_cast<int>(spacing);
+    candidate.speed_sensitivity = static_cast<float>(sensitivity);
     auto read_bool = [&](const char* name, bool& target) {
         auto p = get(name); if (!p) return true;
         if (p->type != Json::Type::Bool) { error = std::string(name) + " must be a boolean"; return false; }
         target = p->boolean; return true;
     };
-    if (!read_bool("idle_fps_sleep", candidate.idle_fps_sleep) || !read_bool("enabled", candidate.enabled)) return false;
+    if (!read_bool("glow_enabled", candidate.glow_enabled) || !read_bool("sparks_enabled", candidate.sparks_enabled) ||
+        !read_bool("pulse_rings_enabled", candidate.pulse_rings_enabled) ||
+        !read_bool("idle_fps_sleep", candidate.idle_fps_sleep) || !read_bool("enabled", candidate.enabled)) return false;
     if (auto p = get("toggle_hotkey")) {
         if (p->type != Json::Type::String || !parse_hotkey(p->string)) {
             error = "toggle_hotkey needs modifiers and an A–Z, 0–9, or F1–F24 key"; return false;
@@ -394,6 +421,13 @@ std::string serialize_config(const Config& c) {
         << ",\n  \"fade_duration_ms\": " << c.fade_duration_ms
         << ",\n  \"max_thickness_px\": " << c.max_thickness_px
         << ",\n  \"glow_intensity\": " << c.glow_intensity
+        << ",\n  \"max_trail_length_px\": " << c.max_trail_length_px
+        << ",\n  \"particle_size_px\": " << c.particle_size_px
+        << ",\n  \"particle_spacing_px\": " << c.particle_spacing_px
+        << ",\n  \"speed_sensitivity\": " << c.speed_sensitivity
+        << ",\n  \"glow_enabled\": " << (c.glow_enabled ? "true" : "false")
+        << ",\n  \"sparks_enabled\": " << (c.sparks_enabled ? "true" : "false")
+        << ",\n  \"pulse_rings_enabled\": " << (c.pulse_rings_enabled ? "true" : "false")
         << ",\n  \"idle_fps_sleep\": " << (c.idle_fps_sleep ? "true" : "false")
         << ",\n  \"enabled\": " << (c.enabled ? "true" : "false")
         << ",\n  \"toggle_hotkey\": " << quote_json(c.toggle_hotkey) << "\n}\n";
@@ -417,38 +451,147 @@ LoadResult load_config(const std::filesystem::path& path, Config& out) {
     return {LoadStatus::Loaded, {}};
 }
 
-bool save_config(const std::filesystem::path& path, const Config& config, std::string& error) {
-    error.clear();
-    auto temporary = path;
-    temporary += ".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file) { error = "could not create config.json.tmp next to the executable"; return false; }
-        file << serialize_config(config);
-        file.flush();
-        file.close();
-        if (!file) {
-            error = "could not write config.json.tmp";
-            std::error_code ignored; std::filesystem::remove(temporary, ignored);
-            return false;
+std::filesystem::path config_backup_path(const std::filesystem::path& path) {
+    auto backup = path;
+    backup += ".bak";
+    return backup;
+}
+
+RecoveryResult load_config_with_recovery(const std::filesystem::path& path, Config& out) {
+    const auto primary = load_config(path, out);
+    if (primary.status != LoadStatus::Loaded) {
+        Config backup;
+        if (load_config(config_backup_path(path), backup).status == LoadStatus::Loaded) {
+            out = std::move(backup);
+            return {primary, true};
         }
     }
+    return {primary, false};
+}
+
+namespace {
+bool replace_file(const std::filesystem::path& temporary, const std::filesystem::path& destination,
+                  std::string& error) {
 #ifdef _WIN32
-    if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        error = "could not replace config.json (Windows error " + std::to_string(GetLastError()) + ")";
+    if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        error = "could not replace configuration file (Windows error " + std::to_string(GetLastError()) + ")";
         std::error_code ignored; std::filesystem::remove(temporary, ignored);
         return false;
     }
 #else
     std::error_code ec;
-    std::filesystem::rename(temporary, path, ec);
+    std::filesystem::rename(temporary, destination, ec);
     if (ec) {
-        error = "could not replace config.json: " + ec.message();
+        error = "could not replace configuration file: " + ec.message();
         std::filesystem::remove(temporary, ec);
         return false;
     }
 #endif
     return true;
+}
+
+bool write_atomically(const std::filesystem::path& destination, const std::string& contents, std::string& error) {
+    auto temporary = destination;
+    temporary += ".tmp";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        if (!file) { error = "could not create a temporary configuration file"; return false; }
+        file.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+        file.flush();
+        file.close();
+        if (!file) {
+            error = "could not write the temporary configuration file";
+            std::error_code ignored; std::filesystem::remove(temporary, ignored);
+            return false;
+        }
+    }
+    return replace_file(temporary, destination, error);
+}
+
+bool copy_atomically(const std::filesystem::path& source, const std::filesystem::path& destination,
+                     std::string& error) {
+    auto temporary = destination;
+    temporary += ".tmp";
+    std::error_code ec;
+    std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        error = "could not create the configuration backup: " + ec.message();
+        std::error_code ignored; std::filesystem::remove(temporary, ignored);
+        return false;
+    }
+    // The source can change after the initial read. Never replace a known-good
+    // backup with an invalid or incomplete copy, even if another process edits it.
+    Config copied;
+    const auto result = load_config(temporary, copied);
+    if (result.status != LoadStatus::Loaded) {
+        error = "the configuration changed or could not be validated while making its backup";
+        if (!result.error.empty()) error += ": " + result.error;
+        std::error_code ignored; std::filesystem::remove(temporary, ignored);
+        return false;
+    }
+    return replace_file(temporary, destination, error);
+}
+
+bool preserve_invalid(const std::filesystem::path& path, std::string& error) {
+    // Never overwrite a previous recovery copy, including across multiple launches.
+    for (int i = 0; i < 10000; ++i) {
+        auto recovery = path;
+        recovery += ".invalid";
+        if (i) recovery += "." + std::to_string(i);
+        std::error_code ec;
+        if (std::filesystem::copy_file(path, recovery, std::filesystem::copy_options::none, ec)) return true;
+        if (ec == std::errc::file_exists) continue;
+        error = "could not preserve the invalid configuration: " + ec.message();
+        return false;
+    }
+    error = "too many invalid configuration recovery files";
+    return false;
+}
+} // namespace
+
+bool backup_valid_config(const std::filesystem::path& path, std::string& error) {
+    error.clear();
+    Config current;
+    const auto result = load_config(path, current);
+    if (result.status != LoadStatus::Loaded) {
+        error = "only a readable, valid configuration can be backed up";
+        if (!result.error.empty()) error += ": " + result.error;
+        return false;
+    }
+    auto backup = config_backup_path(path);
+    Config previous;
+    const auto old_backup = load_config(backup, previous);
+    if (old_backup.status == LoadStatus::IoError) { error = old_backup.error; return false; }
+    if (old_backup.status == LoadStatus::Invalid && !preserve_invalid(backup, error)) return false;
+    return copy_atomically(path, backup, error);
+}
+
+bool save_config(const std::filesystem::path& path, const Config& config, std::string& error) {
+    error.clear();
+    const std::string contents = serialize_config(config);
+    Config verified;
+    if (!parse_config(contents, verified, error)) {
+        error = "refusing to save invalid settings: " + error;
+        return false;
+    }
+    Config existing;
+    const auto old = load_config(path, existing);
+    if (old.status == LoadStatus::IoError) {
+        error = "could not safely inspect the existing config.json: " + old.error;
+        return false;
+    }
+    if (old.status == LoadStatus::Loaded) {
+        if (!backup_valid_config(path, error)) return false;
+    } else {
+        if (old.status == LoadStatus::Invalid && !preserve_invalid(path, error)) return false;
+        const auto backup = config_backup_path(path);
+        Config saved;
+        const auto prior_backup = load_config(backup, saved);
+        if (prior_backup.status == LoadStatus::IoError) { error = prior_backup.error; return false; }
+        if (prior_backup.status == LoadStatus::Invalid && !preserve_invalid(backup, error)) return false;
+        if (prior_backup.status != LoadStatus::Loaded && !write_atomically(backup, contents, error)) return false;
+    }
+    return write_atomically(path, contents, error);
 }
 
 }  // namespace ct

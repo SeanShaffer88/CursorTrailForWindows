@@ -8,7 +8,8 @@
 
 namespace ct {
 
-enum class TrailMode { Ribbon, Sparks, Hybrid };
+enum class TrailMode { Ribbon, Sparks, Hybrid, Dotted, Orbit, Comet, Neon, Ink, Pixel, Sparkle, None };
+inline constexpr int kTrailModeCount = 11;
 
 struct Color {
     std::uint8_t r = 0, g = 0, b = 0;
@@ -22,6 +23,9 @@ struct Hotkey {
     friend bool operator==(const Hotkey&, const Hotkey&) = default;
 };
 
+inline constexpr int kMinTrailLengthPx = 100;
+inline constexpr int kMaxTrailLengthPx = 10000;
+
 struct Config {
     TrailMode mode = TrailMode::Hybrid;
     Color primary{0xfb, 0x49, 0x34};
@@ -29,12 +33,19 @@ struct Config {
     int fade_duration_ms = 350;
     float max_thickness_px = 12.0f;
     float glow_intensity = 1.2f;
+    int max_trail_length_px = 1200;
+    int particle_size_px = 6;
+    int particle_spacing_px = 16;
+    float speed_sensitivity = 1.0f;
+    bool glow_enabled = true;
+    bool sparks_enabled = true;
+    bool pulse_rings_enabled = false;
     bool idle_fps_sleep = true;
     bool enabled = true;
     std::string toggle_hotkey = "Ctrl+Alt+T";
 };
 
-enum class Preset { CrimsonArc, ArcaneViolet, FelEmerald, SolarGold, FrostRibbon };
+enum class Preset { CrimsonArc, ArcaneViolet, FelEmerald, SolarGold, FrostRibbon, ReducedEffects };
 
 std::string color_hex(Color color);
 std::optional<Color> parse_color(std::string_view text);
@@ -53,6 +64,17 @@ struct LoadResult {
     std::string error;
 };
 LoadResult load_config(const std::filesystem::path& path, Config& out);
+std::filesystem::path config_backup_path(const std::filesystem::path& path);
+struct RecoveryResult {
+    LoadResult primary;
+    bool used_backup = false;
+};
+// On a missing, invalid, or unreadable primary, try the last-known-good backup.
+// Neither file is modified; 'out' remains unchanged if neither can be loaded.
+RecoveryResult load_config_with_recovery(const std::filesystem::path& path, Config& out);
+// Only a valid configuration can replace the last-known-good backup.
+bool backup_valid_config(const std::filesystem::path& path, std::string& error);
+// Invalid existing files are copied to a unique .invalid file before replacement.
 bool save_config(const std::filesystem::path& path, const Config& config, std::string& error);
 
 }  // namespace ct

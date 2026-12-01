@@ -9,7 +9,7 @@
 namespace ct {
 namespace {
 constexpr UINT kTrayId = 1;
-constexpr UINT kToggle = 100, kSettings = 101, kExit = 102, kPresetBase = 200;
+constexpr UINT kToggle = 100, kSettings = 101, kExit = 102, kOpenConfig = 103, kStartup = 104, kPresetBase = 200;
 constexpr COLORREF kText = RGB(235, 219, 178);
 constexpr COLORREF kMuted = RGB(168, 153, 132);
 constexpr COLORREF kBackground = RGB(40, 40, 40);
@@ -69,22 +69,28 @@ void Tray::on_callback(LPARAM lparam) {
     else if (event == NIN_SELECT || event == NIN_KEYSELECT || event == WM_LBUTTONDBLCLK) delegate_.show_settings();
 }
 void Tray::add_item(HMENU menu_handle, UINT id, const wchar_t* label, const std::wstring& detail,
-                    COLORREF dot, HMENU submenu, bool separator) {
+                    COLORREF dot, HMENU submenu, bool separator, bool disabled, bool checked) {
     auto item = std::make_unique<MenuItem>();
     item->id = id; item->label = label; item->detail = detail; item->dot = dot;
+    item->accessible_label = item->label;
+    if (!detail.empty()) item->accessible_label += L" — " + detail;
     item->separator = separator; item->submenu = submenu != nullptr;
     MENUITEMINFOW info{};
     info.cbSize = sizeof(info);
-    info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING;
+    info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING | MIIM_STATE;
     info.fType = MFT_OWNERDRAW;
+    info.fState = (disabled ? MFS_DISABLED : MFS_ENABLED) | (checked ? MFS_CHECKED : MFS_UNCHECKED);
     info.wID = id; info.dwItemData = reinterpret_cast<ULONG_PTR>(item.get());
-    info.dwTypeData = const_cast<wchar_t*>(item->label.c_str());
+    info.dwTypeData = item->accessible_label.data();
     if (submenu) { info.fMask |= MIIM_SUBMENU; info.hSubMenu = submenu; }
     InsertMenuItemW(menu_handle, GetMenuItemCount(menu_handle), TRUE, &info);
     menu_items_.push_back(std::move(item));
 }
 void Tray::menu() {
     Config config = delegate_.current_config();
+    bool startup = false;
+    std::wstring startup_error;
+    const bool startup_available = delegate_.query_launch_with_windows(startup, startup_error);
     HMENU root = CreatePopupMenu(), presets = CreatePopupMenu();
     if (!root || !presets) { if (root) DestroyMenu(root); if (presets) DestroyMenu(presets); return; }
     HBRUSH menu_brush = CreateSolidBrush(kBackground);
@@ -99,8 +105,13 @@ void Tray::menu() {
     add_item(presets, kPresetBase + 2, L"Fel Emerald", L"", RGB(119, 222, 69));
     add_item(presets, kPresetBase + 3, L"Solar Gold", L"", RGB(250, 189, 47));
     add_item(presets, kPresetBase + 4, L"Frost Ribbon", L"", RGB(131, 211, 255));
+    add_item(presets, kPresetBase + 5, L"Reduced effects", L"", RGB(184, 187, 38));
     add_item(root, 0, L"Quick presets", L"", RGB(251, 73, 52), presets);
     add_item(root, 0, L"", L"", 0, nullptr, true);
+    add_item(root, kStartup, L"Launch with Windows", startup_available ? (startup ? L"On" : L"Off") : L"Unavailable",
+             startup && startup_available ? RGB(184, 187, 38) : RGB(146, 131, 116), nullptr, false, false,
+             startup && startup_available);
+    add_item(root, kOpenConfig, L"Open config folder", L"", RGB(168, 153, 132));
     add_item(root, kSettings, L"Settings…", L"", RGB(168, 153, 132));
     add_item(root, kExit, L"Exit", L"", RGB(168, 153, 132));
     POINT cursor{}; GetCursorPos(&cursor);
@@ -113,8 +124,17 @@ void Tray::menu() {
     menu_items_.clear();
     if (command == kToggle) { config.enabled = !config.enabled; delegate_.update_config(config); }
     else if (command == kSettings) delegate_.show_settings();
+    else if (command == kOpenConfig) delegate_.open_config_folder();
+    else if (command == kStartup) {
+        if (startup_available) delegate_.set_launch_with_windows(!startup);
+        else {
+            std::wstring message = L"Could not read Launch with Windows. Check the Task Scheduler service and your account's permissions.";
+            if (!startup_error.empty()) message += L"\n\n" + startup_error;
+            MessageBoxW(owner_, message.c_str(), L"CursorTrail", MB_OK | MB_ICONWARNING);
+        }
+    }
     else if (command == kExit) delegate_.request_exit();
-    else if (command >= kPresetBase && command < kPresetBase + 5) {
+    else if (command >= kPresetBase && command < kPresetBase + 6) {
         apply_preset(config, static_cast<Preset>(command - kPresetBase));
         delegate_.update_config(config);
     }
@@ -122,7 +142,7 @@ void Tray::menu() {
 bool Tray::measure(MEASUREITEMSTRUCT* measure) {
     if (!measure || measure->CtlType != ODT_MENU || !measure->itemData) return false;
     auto* item = reinterpret_cast<MenuItem*>(measure->itemData);
-    measure->itemWidth = scaled(item->submenu || !item->detail.empty() ? 275 : 215);
+    measure->itemWidth = scaled(!item->detail.empty() ? 320 : item->submenu ? 275 : 215);
     measure->itemHeight = scaled(item->separator ? 10 : 36);
     return true;
 }
@@ -145,7 +165,7 @@ bool Tray::draw(DRAWITEMSTRUCT* draw_info) {
     HFONT font = CreateFontW(-scaled(13), 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     HGDIOBJ old_font = SelectObject(dc, font); SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, kText);
+    SetTextColor(dc, (draw_info->itemState & (ODS_DISABLED | ODS_GRAYED)) ? kMuted : kText);
     RECT label = rect; label.left += scaled(31); label.right -= scaled(18);
     if (!item->detail.empty()) label.right -= scaled(125);
     DrawTextW(dc, item->label.c_str(), -1, &label, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);

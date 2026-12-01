@@ -25,13 +25,13 @@ public:
 private:
     struct MenuItem {
         UINT id = 0;
-        std::wstring label, detail;
+        std::wstring label, detail, accessible_label;
         COLORREF dot = 0;
         bool separator = false, submenu = false;
     };
     void menu();
     void add_item(HMENU menu, UINT id, const wchar_t* label, const std::wstring& detail,
-                  COLORREF dot, HMENU submenu = nullptr, bool separator = false);
+                  COLORREF dot, HMENU submenu = nullptr, bool separator = false, bool disabled = false, bool checked = false);
     void fill_notify(NOTIFYICONDATAW& data) const;
     HWND owner_;
     HINSTANCE instance_;
