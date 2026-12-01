@@ -553,10 +553,10 @@ void particles() {
     CHECK(!thin_vertices.empty() && thin_vertices.size() == thick_vertices.size());
     if (thin_vertices.size() >= 2 && thick_vertices.size() >= 2)
         CHECK((thick_vertices[1].x - thick_vertices[0].x) > (thin_vertices[1].x - thin_vertices[0].x) * 10);
-    ct::Config small = c, big = c;
-    small.particle_size_px = 2; big.particle_size_px = 24;
-    fast.build(1.0, small, {0, 0, 1920, 1080}, thin_vertices);
-    fast.build(1.0, big, {0, 0, 1920, 1080}, thick_vertices);
+    ct::Config small_config = c, large_config = c;
+    small_config.particle_size_px = 2; large_config.particle_size_px = 24;
+    fast.build(1.0, small_config, {0, 0, 1920, 1080}, thin_vertices);
+    fast.build(1.0, large_config, {0, 0, 1920, 1080}, thick_vertices);
     CHECK(thin_vertices.size() == thick_vertices.size() && thin_vertices.size() >= 2);
     if (thin_vertices.size() >= 2 && thick_vertices.size() >= 2)
         CHECK((thick_vertices[1].x - thick_vertices[0].x) > (thin_vertices[1].x - thin_vertices[0].x) * 10);
