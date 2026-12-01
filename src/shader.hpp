@@ -5,7 +5,7 @@ inline constexpr const char* kShader = R"HLSL(
 cbuffer Globals : register(b0) {
     float2 viewportSize;
     float glowIntensity;
-    float padding;
+    float glowEnabled;
     float4 primaryColor;
     float4 coreColor;
 };
@@ -43,7 +43,7 @@ float4 PSMain(PSIn input) : SV_TARGET {
     } else {
         float2 p = abs(input.uv);
         float r = length(p);
-        float halo = pow(saturate(1.0 - r), 2.0) * (0.35 + 0.22 * glowIntensity);
+        float halo = pow(saturate(1.0 - r), 2.0) * (0.35 + 0.22 * glowIntensity) * glowEnabled;
         float cross = (pow(saturate(1.0 - p.x), 9.0) * pow(saturate(1.0 - p.y), 2.0) +
                        pow(saturate(1.0 - p.y), 9.0) * pow(saturate(1.0 - p.x), 2.0)) * 0.55;
         hot = pow(saturate(1.0 - r * 2.3), 2.0);

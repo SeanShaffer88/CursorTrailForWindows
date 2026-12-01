@@ -32,6 +32,14 @@ jobs:
           set "test_status=%ERRORLEVEL%"
           type build\ctest.log
           exit /b %test_status%
+      - name: Verify temporary startup task round-trip
+        id: startup_test
+        shell: cmd
+        run: |
+          build\Release\cursortrail_startup_tests.exe --roundtrip > build\startup-test.log 2>&1
+          set "test_status=%ERRORLEVEL%"
+          type build\startup-test.log
+          exit /b %test_status%
       - name: Verify standalone MSVC build
         id: native_build
         shell: cmd
@@ -51,11 +59,11 @@ jobs:
           type build\build-cmd.log
           exit /b %build_status%
       - name: Annotate Windows failures
-        if: failure() && (steps.cmake_build.outcome == 'failure' || steps.windows_tests.outcome == 'failure' || steps.native_build.outcome == 'failure')
+        if: failure() && (steps.cmake_build.outcome == 'failure' || steps.windows_tests.outcome == 'failure' || steps.startup_test.outcome == 'failure' || steps.native_build.outcome == 'failure')
         shell: pwsh
         run: |
-          $testFailed = '${{ steps.windows_tests.outcome }}' -eq 'failure'
-          $log = if ($testFailed) { 'build/ctest.log' } elseif ('${{ steps.native_build.outcome }}' -eq 'failure') { 'build/build-cmd.log' } else { 'build/msvc-build.log' }
+          $testFailed = '${{ steps.windows_tests.outcome }}' -eq 'failure' -or '${{ steps.startup_test.outcome }}' -eq 'failure'
+          $log = if ('${{ steps.windows_tests.outcome }}' -eq 'failure') { 'build/ctest.log' } elseif ('${{ steps.startup_test.outcome }}' -eq 'failure') { 'build/startup-test.log' } elseif ('${{ steps.native_build.outcome }}' -eq 'failure') { 'build/build-cmd.log' } else { 'build/msvc-build.log' }
           if (Test-Path $log) {
             $errors = @(Select-String -Path $log -Pattern '(?i)\berror\b|fatal|failed')
             $lines = if ($testFailed) { Get-Content $log -Tail 80 } elseif ($errors.Count) { $errors | Select-Object -Last 30 | ForEach-Object { $_.Line } } else { Get-Content $log -Tail 40 }

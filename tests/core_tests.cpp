@@ -1,5 +1,6 @@
 #include "config.hpp"
 #include "input.hpp"
+#include "startup_template.hpp"
 #include "trail.hpp"
 
 #include <atomic>
@@ -20,8 +21,9 @@ bool close(float a, float b, float epsilon = 0.0001f) { return std::abs(a - b) <
 bool same_config(const ct::Config& a, const ct::Config& b) {
     return a.mode == b.mode && a.primary == b.primary && a.core == b.core &&
            a.fade_duration_ms == b.fade_duration_ms && close(a.max_thickness_px, b.max_thickness_px) &&
-           close(a.glow_intensity, b.glow_intensity) && a.idle_fps_sleep == b.idle_fps_sleep &&
-           a.enabled == b.enabled && a.toggle_hotkey == b.toggle_hotkey;
+           close(a.glow_intensity, b.glow_intensity) && a.max_trail_length_px == b.max_trail_length_px &&
+           a.glow_enabled == b.glow_enabled && a.sparks_enabled == b.sparks_enabled &&
+           a.idle_fps_sleep == b.idle_fps_sleep && a.enabled == b.enabled && a.toggle_hotkey == b.toggle_hotkey;
 }
 void configuration() {
     ct::Config defaults, parsed;
@@ -35,6 +37,16 @@ void configuration() {
     CHECK(same_config(defaults, parsed));
     CHECK(ct::parse_config("{}", parsed, error));
     CHECK(same_config(defaults, parsed));
+    // Old and partial configurations inherit every omitted field's default.
+    CHECK(ct::parse_config(R"({"mode":"Ribbon","glow_enabled":false})", parsed, error));
+    ct::Config partial = defaults; partial.mode = ct::TrailMode::Ribbon; partial.glow_enabled = false;
+    CHECK(same_config(partial, parsed));
+    CHECK(ct::parse_config(R"({"fade_duration_ms":100,"max_thickness_px":2,"glow_intensity":0,"max_trail_length_px":100,"sparks_enabled":false})", parsed, error));
+    CHECK(parsed.fade_duration_ms == 100 && parsed.max_thickness_px == 2 && parsed.glow_intensity == 0);
+    CHECK(parsed.max_trail_length_px == ct::kMinTrailLengthPx && !parsed.sparks_enabled);
+    CHECK(ct::parse_config(R"({"fade_duration_ms":1500,"max_thickness_px":32,"glow_intensity":2,"max_trail_length_px":10000})", parsed, error));
+    CHECK(parsed.fade_duration_ms == 1500 && parsed.max_thickness_px == 32 && parsed.glow_intensity == 2);
+    CHECK(parsed.max_trail_length_px == ct::kMaxTrailLengthPx);
     CHECK(ct::parse_config(R"({"mode":"Ribbon","fade_duration_ms":1500,"max_thickness_px":2.0,"glow_intensity":0,"idle_fps_sleep":false,"enabled":false,"toggle_hotkey":"alt + control + f12","future":{"nested":[true,null,{"s":"\\uD83D\\uDE00"}]}})", parsed, error));
     CHECK(parsed.mode == ct::TrailMode::Ribbon);
     CHECK(parsed.fade_duration_ms == 1500 && close(parsed.max_thickness_px, 2) && close(parsed.glow_intensity, 0));
@@ -44,6 +56,9 @@ void configuration() {
         "{\"fade_duration_ms\":99}", "{\"fade_duration_ms\":1501}", "{\"fade_duration_ms\":350.5}",
         "{\"max_thickness_px\":1.9}", "{\"max_thickness_px\":32.1}",
         "{\"glow_intensity\":2.1}", "{\"glow_intensity\":-0.1}",
+        "{\"max_trail_length_px\":99}", "{\"max_trail_length_px\":10001}",
+        "{\"max_trail_length_px\":100.5}", "{\"max_trail_length_px\":null}",
+        "{\"glow_enabled\":1}", "{\"sparks_enabled\":null}",
         "{\"idle_fps_sleep\":1}", "{\"enabled\":\"true\"}", "{\"primary_color\":\"#12GG00\"}",
         "{\"toggle_hotkey\":\"T\"}", "{\"toggle_hotkey\":\"Ctrl+Alt\"}",
         "{\"mode\":\"Hybrid\",\"mode\":\"Sparks\"}", "{\"a\":01}",
@@ -65,13 +80,36 @@ void configuration() {
     for (int i = 0; i < 5; ++i) {
         ct::Config p;
         p.enabled = false; p.idle_fps_sleep = false; p.toggle_hotkey = "Shift+F5";
+        p.glow_enabled = false; p.sparks_enabled = false; p.max_trail_length_px = 500;
         ct::apply_preset(p, static_cast<ct::Preset>(i));
         CHECK(!p.enabled && !p.idle_fps_sleep && p.toggle_hotkey == "Shift+F5");
+        CHECK(!p.glow_enabled && !p.sparks_enabled && p.max_trail_length_px == 500);
         CHECK(ct::parse_config(ct::serialize_config(p), parsed, error));
         CHECK(same_config(p, parsed));
     }
     ct::apply_preset(parsed, ct::Preset::FrostRibbon);
     CHECK(parsed.mode == ct::TrailMode::Ribbon && parsed.primary == (ct::Color{131, 211, 255}));
+    ct::Config reduced; reduced.enabled = false; reduced.toggle_hotkey = "Shift+F5";
+    const auto color = reduced.primary;
+    ct::apply_preset(reduced, ct::Preset::ReducedEffects);
+    CHECK(reduced.mode == ct::TrailMode::Ribbon && !reduced.glow_enabled && !reduced.sparks_enabled);
+    CHECK(reduced.fade_duration_ms == 150 && reduced.max_trail_length_px == 300);
+    CHECK(!reduced.enabled && reduced.toggle_hotkey == "Shift+F5" && reduced.primary == color);
+    CHECK(ct::parse_config(ct::serialize_config(reduced), parsed, error));
+    CHECK(same_config(reduced, parsed));
+}
+void startup_template() {
+    CHECK(ct::startup_task_name(L"S-1-5-21-123") == L"CursorTrail-S-1-5-21-123");
+    const auto xml = ct::startup_task_xml(L"S-1-5-21-123", L"C:\\Users\\A&B <test>\\CursorTrail.exe", L"C:\\Users\\A&B <test>");
+    CHECK(xml.find(L"<UserId>S-1-5-21-123</UserId>") != std::wstring::npos);
+    CHECK(xml.find(L"<Command>C:\\Users\\A&amp;B &lt;test&gt;\\CursorTrail.exe</Command>") != std::wstring::npos);
+    CHECK(xml.find(L"<WorkingDirectory>C:\\Users\\A&amp;B &lt;test&gt;</WorkingDirectory>") != std::wstring::npos);
+    CHECK(xml.find(L"<LogonTrigger>") != std::wstring::npos);
+    CHECK(xml.find(L"<LogonType>InteractiveToken</LogonType>") != std::wstring::npos);
+    CHECK(xml.find(L"<RunLevel>LeastPrivilege</RunLevel>") != std::wstring::npos);
+    CHECK(xml.find(L"<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>") != std::wstring::npos);
+    CHECK(xml.find(L"<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>") != std::wstring::npos);
+    CHECK(xml.find(L"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") != std::wstring::npos);
 }
 void hotkeys() {
     auto key = ct::parse_hotkey("  aLt + Control + t ");
@@ -100,19 +138,44 @@ void file_io() {
     CHECK(ct::save_config(path, config, error));
     CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Loaded);
     CHECK(same_config(config, loaded));
+    auto backup = ct::config_backup_path(path);
+    ct::Config backed_up;
+    CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded);
+    CHECK(same_config(config, backed_up));
     config.fade_duration_ms = 900;
     config.primary = {0, 1, 255};
     CHECK(ct::save_config(path, config, error));
     CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Loaded);
     CHECK(same_config(config, loaded));
+    CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded);
+    CHECK(same_config(ct::Config{}, backed_up)); // previous valid version
+    CHECK(ct::backup_valid_config(path, error));
+    CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded && same_config(config, backed_up));
     CHECK(!std::filesystem::exists(dir / "config.json.tmp"));
+    CHECK(!std::filesystem::exists(dir / "config.json.bak.tmp"));
     { std::ofstream f(path, std::ios::binary | std::ios::trunc); f << "{ broken"; }
     ct::Config before = loaded;
     CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Invalid);
     CHECK(same_config(before, loaded));
-    std::ifstream f(path, std::ios::binary);
-    CHECK(std::string((std::istreambuf_iterator<char>(f)), {}) == "{ broken");
-    f.close();
+    CHECK(!ct::backup_valid_config(path, error));
+    CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded && same_config(before, backed_up));
+    CHECK(ct::save_config(path, config, error));
+    std::ifstream invalid(dir / "config.json.invalid", std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(invalid)), {}) == "{ broken");
+    invalid.close();
+    CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded && same_config(before, backed_up));
+    { std::ofstream f(path, std::ios::binary | std::ios::trunc); f << "{ broken again"; }
+    CHECK(ct::save_config(path, config, error));
+    std::ifstream invalid2(dir / "config.json.invalid.1", std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(invalid2)), {}) == "{ broken again");
+    invalid2.close();
+    // A backup failure must not overwrite a readable current configuration.
+    std::filesystem::remove(backup);
+    std::filesystem::create_directory(backup);
+    ct::Config replacement = config; replacement.fade_duration_ms = 100;
+    CHECK(!ct::save_config(path, replacement, error));
+    CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Loaded && same_config(config, loaded));
+    std::filesystem::remove(backup);
     CHECK(!ct::save_config(dir / "missing" / "config.json", config, error));
     CHECK(!error.empty());
     std::filesystem::remove_all(dir);
@@ -240,6 +303,50 @@ void splines_and_trail() {
     CHECK(!fresh.empty());
     for (const auto& v : fresh) CHECK(v.x >= 90 && v.x <= 210 && v.y > 0);
 }
+void accessibility_and_length() {
+    ct::Config c;
+    c.mode = ct::TrailMode::Ribbon; c.fade_duration_ms = 1500; c.max_trail_length_px = 200;
+    ct::TrailModel trail;
+    trail.add({{0, 100}, 0}, c);
+    trail.add({{600, 100}, 0.01}, c);
+    std::vector<ct::Vertex> vertices;
+    trail.build(0.01, c, {0, 0, 1920, 1080}, vertices);
+    CHECK(!vertices.empty());
+    for (const auto& v : vertices) CHECK(v.x >= 399.9f && v.x <= 600.1f);
+    c.max_trail_length_px = 100;
+    trail.update(0.01, c); // shrinking the setting trims an existing trail immediately
+    trail.build(0.01, c, {0, 0, 1920, 1080}, vertices);
+    CHECK(!vertices.empty());
+    for (const auto& v : vertices) CHECK(v.x >= 499.9f && v.x <= 600.1f);
+
+    c.max_trail_length_px = 10000;
+    ct::TrailModel glow;
+    glow.add({{100, 100}, 0}, c); glow.add({{200, 100}, 0.01}, c);
+    std::vector<ct::Vertex> with_glow, without_glow;
+    glow.build(0.01, c, {0, 0, 1920, 1080}, with_glow);
+    c.glow_enabled = false;
+    glow.build(0.01, c, {0, 0, 1920, 1080}, without_glow);
+    CHECK(with_glow.size() == without_glow.size() && with_glow.size() >= 6);
+    if (with_glow.size() >= 6 && with_glow.size() == without_glow.size())
+        CHECK(std::abs(with_glow.back().y - 100) > std::abs(without_glow.back().y - 100));
+
+    c.mode = ct::TrailMode::Sparks; c.sparks_enabled = true; c.max_trail_length_px = 100;
+    ct::TrailModel sparks;
+    sparks.add({{0, 100}, 0}, c); sparks.add({{500, 100}, 0.01}, c);
+    CHECK(sparks.particle_count() > 0);
+    sparks.build(0.01, c, {0, 0, 1920, 1080}, vertices);
+    CHECK(!vertices.empty());
+    for (std::size_t i = 0; i + 1 < vertices.size(); i += 6) {
+        const float center_x = (vertices[i].x + vertices[i + 1].x) / 2;
+        CHECK(center_x >= 399.9f && center_x <= 500.1f);
+    }
+    c.sparks_enabled = false;
+    sparks.update(0.01, c);
+    CHECK(sparks.particle_count() == 0);
+    sparks.build(0.01, c, {0, 0, 1920, 1080}, vertices);
+    CHECK(!vertices.empty()); // sparks-only mode falls back to a ribbon
+    for (const auto& v : vertices) CHECK(v.kind == 0);
+}
 void particles() {
     ct::Config c; c.mode = ct::TrailMode::Sparks; c.fade_duration_ms = 1000;
     ct::TrailModel slow, fast;
@@ -280,7 +387,7 @@ void particles() {
 }
 }  // namespace
 int main() {
-    configuration(); hotkeys(); file_io(); ring(); input_stroke_restart(); splines_and_trail(); particles();
+    configuration(); startup_template(); hotkeys(); file_io(); ring(); input_stroke_restart(); splines_and_trail(); accessibility_and_length(); particles();
     if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "All CursorTrail core checks passed.\n";
     return 0;

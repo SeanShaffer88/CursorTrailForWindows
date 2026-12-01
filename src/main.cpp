@@ -4,6 +4,7 @@
 #include "overlay.hpp"
 #include "renderer.hpp"
 #include "settings.hpp"
+#include "startup.hpp"
 #include "tray.hpp"
 #include "ui_delegate.hpp"
 
@@ -18,6 +19,7 @@
 #endif
 #include <windows.h>
 #include <objbase.h>
+#include <shellapi.h>
 
 namespace ct {
 namespace {
@@ -36,12 +38,12 @@ std::wstring widen_utf8(const std::string& value) {
     return result;
 }
 
-std::filesystem::path executable_directory() {
+std::filesystem::path executable_path() {
     std::vector<wchar_t> path(512);
     for (;;) {
         DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
         if (!length) return {};
-        if (length < path.size() - 1) return std::filesystem::path(std::wstring(path.data(), length)).parent_path();
+        if (length < path.size() - 1) return std::filesystem::path(std::wstring(path.data(), length));
         if (path.size() >= 32768) return {};
         path.resize(std::min<std::size_t>(path.size() * 2, 32768));
     }
@@ -69,6 +71,10 @@ public:
     void update_config(const Config& config) override;
     bool change_hotkey(Hotkey hotkey, std::wstring& error) override;
     bool hotkey_available() const override { return hotkey_registered_; }
+    void restore_defaults() override;
+    bool query_launch_with_windows(bool& enabled, std::wstring& error) override;
+    void set_launch_with_windows(bool enabled) override;
+    void open_config_folder() override;
     void show_settings() override;
     void request_exit() override { if (owner_) PostMessageW(owner_, WM_CLOSE, 0, 0); }
 private:
@@ -84,7 +90,7 @@ private:
     HINSTANCE instance_;
     HWND owner_ = nullptr;
     UINT taskbar_created_ = 0;
-    std::filesystem::path config_path_;
+    std::filesystem::path executable_path_, config_path_;
     Config config_;
     DesktopBounds bounds_{};
     std::uint64_t epoch_ = 1;
@@ -99,7 +105,8 @@ private:
 };
 
 bool App::initialize() {
-    auto dir = executable_directory();
+    executable_path_ = executable_path();
+    auto dir = executable_path_.parent_path();
     if (dir.empty()) { error_box(L"Could not determine the executable directory."); return false; }
     config_path_ = dir / L"config.json";
     auto loaded = load_config(config_path_, config_);
@@ -110,9 +117,23 @@ bool App::initialize() {
                       widen_utf8(error), MB_ICONWARNING);
             save_error_reported_ = true;
         }
-    } else if (loaded.status == LoadStatus::Invalid || loaded.status == LoadStatus::IoError) {
-        error_box(L"Could not load the adjacent config.json. The file has not been changed; defaults will be used. "
-                  L"Changing a setting will try to save a new configuration.\n\n" + widen_utf8(loaded.error), MB_ICONWARNING);
+    } else if (loaded.status == LoadStatus::Loaded) {
+        std::string error;
+        if (!backup_valid_config(config_path_, error)) {
+            error_box(L"Settings were loaded, but a last-known-good backup could not be saved beside the executable. "
+                      L"Move CursorTrail to a writable folder.\n\n" + widen_utf8(error), MB_ICONWARNING);
+            save_error_reported_ = true;
+        }
+    } else {
+        Config backup;
+        const bool recovered = load_config(config_backup_path(config_path_), backup).status == LoadStatus::Loaded;
+        if (recovered) config_ = backup;
+        std::wstring message = L"Could not load the adjacent config.json. The file has not been changed. ";
+        message += recovered ? L"The last-known-good backup is being used. " : L"Defaults are being used. ";
+        message += loaded.status == LoadStatus::Invalid
+            ? L"If you change a setting, the invalid file will first be copied to config.json.invalid."
+            : L"The original cannot be replaced until the read error is resolved.";
+        error_box(message + L"\n\n" + widen_utf8(loaded.error), MB_ICONWARNING);
     }
     WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.hInstance = instance_;
     wc.lpfnWndProc = window_proc; wc.lpszClassName = kOwnerClass;
@@ -191,6 +212,37 @@ bool App::change_hotkey(Hotkey hotkey, std::wstring& error) {
     update_config(updated);
     if (tray_) tray_->update();  // availability may have changed even if the text did not
     return true;
+}
+void App::restore_defaults() {
+    if (MessageBoxW(owner_, L"Restore the default trail, accessibility, and shortcut settings?\n\n"
+                            L"Launch with Windows is not changed.",
+                    L"CursorTrail", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+    Config defaults;
+    std::wstring error;
+    const auto shortcut = parse_hotkey(defaults.toggle_hotkey);
+    const bool changed = shortcut && change_hotkey(*shortcut, error);
+    if (!changed) defaults.toggle_hotkey = config_.toggle_hotkey;
+    update_config(defaults);
+    if (!changed) error_box(L"The default shortcut could not be registered. The previous shortcut was retained when possible.\n\n" + error,
+                            MB_ICONWARNING);
+}
+bool App::query_launch_with_windows(bool& enabled, std::wstring& error) {
+    return query_startup(enabled, error);
+}
+void App::set_launch_with_windows(bool enabled) {
+    if (enabled && MessageBoxW(owner_, L"Launch CursorTrail when you sign in to Windows?\n\n"
+                                      L"This creates a Windows Task Scheduler entry for your account, outside the portable folder. "
+                                      L"No password or elevation is requested. Turn this off before moving or removing the app.",
+                               L"CursorTrail", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+    std::wstring error;
+    if (!set_startup(enabled, executable_path_, error))
+        error_box(L"Could not change Launch with Windows. No change was requested to the application settings.\n\n" + error,
+                  MB_ICONWARNING);
+}
+void App::open_config_folder() {
+    const auto directory = config_path_.parent_path();
+    auto result = ShellExecuteW(owner_, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32) error_box(L"Could not open the configuration folder.", MB_ICONWARNING);
 }
 void App::show_settings() {
     if (settings_ && !settings_->show()) error_box(L"Could not open the settings window.");

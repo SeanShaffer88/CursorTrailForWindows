@@ -32,14 +32,16 @@ public:
     std::size_t point_count() const { return points_.size(); }
     std::size_t particle_count() const { return particles_.size(); }
 private:
-    struct Point { Vec2 pos; double time; float speed; bool break_before; };
-    struct Particle { Vec2 origin, velocity; double born; float life_scale, size_scale, brightness; };
+    struct Point { Vec2 pos; double time; float speed; bool break_before; double path_distance; };
+    struct Particle { Vec2 origin, velocity; double born; float life_scale, size_scale, brightness; double path_distance; };
     std::deque<Point> points_;
     std::vector<Particle> particles_;
+    double path_distance_ = 0;
     float emission_ = 0;
     std::uint32_t random_ = 0x9e3779b9u;
     float random_unit();
-    void emit(Vec2 from, Vec2 to, double time, float speed, const Config& config);
+    void emit(Vec2 from, Vec2 to, double time, float speed, double path_start, const Config& config);
+    void trim_length(const Config& config);
 };
 
 }  // namespace ct

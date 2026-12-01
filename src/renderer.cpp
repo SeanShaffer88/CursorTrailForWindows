@@ -45,7 +45,7 @@ std::wstring hr_error(const wchar_t* operation, HRESULT hr) {
 
 
 struct alignas(16) Constants {
-    float width, height, glow, padding;
+    float width, height, glow, glow_enabled;
     float primary[4];
     float core[4];
 };
@@ -246,7 +246,8 @@ bool Graphics::draw(const std::vector<Vertex>& vertices, const Config& config, D
         context_->Unmap(vertices_.get(), 0);
         Constants c{};
         c.width = static_cast<float>(bounds.width); c.height = static_cast<float>(bounds.height);
-        c.glow = std::clamp(config.glow_intensity, 0.0f, 2.0f);
+        c.glow = config.glow_enabled ? std::clamp(config.glow_intensity, 0.0f, 2.0f) : 0.0f;
+        c.glow_enabled = config.glow_enabled ? 1.0f : 0.0f;
         c.primary[0] = config.primary.r / 255.0f; c.primary[1] = config.primary.g / 255.0f; c.primary[2] = config.primary.b / 255.0f; c.primary[3] = 1;
         c.core[0] = config.core.r / 255.0f; c.core[1] = config.core.g / 255.0f; c.core[2] = config.core.b / 255.0f; c.core[3] = 1;
         context_->UpdateSubresource(constants_.get(), 0, nullptr, &c, 0, 0);

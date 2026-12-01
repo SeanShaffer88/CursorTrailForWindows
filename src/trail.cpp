@@ -44,11 +44,11 @@ float TrailModel::random_unit() {
 }
 
 void TrailModel::clear() {
-    points_.clear(); particles_.clear(); emission_ = 0;
+    points_.clear(); particles_.clear(); path_distance_ = 0; emission_ = 0;
 }
 
-void TrailModel::emit(Vec2 from, Vec2 to, double time, float speed, const Config& config) {
-    if (config.mode == TrailMode::Ribbon) { emission_ = 0; return; }
+void TrailModel::emit(Vec2 from, Vec2 to, double time, float speed, double path_start, const Config& config) {
+    if (config.mode == TrailMode::Ribbon || !config.sparks_enabled) { emission_ = 0; return; }
     Vec2 delta = sub(to, from);
     float distance = length(delta);
     if (distance < 0.001f) return;
@@ -67,14 +67,15 @@ void TrailModel::emit(Vec2 from, Vec2 to, double time, float speed, const Config
                       -direction.y * backward + (random_unit() - 0.5f) * 75.0f - 20.0f};
         float life_scale = 0.55f + random_unit() * 0.45f;
         float size_scale = (0.25f + random_unit() * 0.32f) * scale;
-        particles_.push_back({mix(from, to, t), velocity, time, life_scale, size_scale, 0.55f + random_unit() * 0.45f});
+        particles_.push_back({mix(from, to, t), velocity, time, life_scale, size_scale,
+                              0.55f + random_unit() * 0.45f, path_start + distance * t});
     }
 }
 
 void TrailModel::add(TrailSample sample, const Config& config) {
     if (!std::isfinite(sample.position.x) || !std::isfinite(sample.position.y) || !std::isfinite(sample.seconds)) return;
     if (points_.empty()) {
-        points_.push_back({sample.position, sample.seconds, 0, true});
+        points_.push_back({sample.position, sample.seconds, 0, true, path_distance_});
         return;
     }
     Point previous = points_.back();
@@ -84,31 +85,58 @@ void TrailModel::add(TrailSample sample, const Config& config) {
     if (distance < 0.01f) return;
     // A large cursor warp is not a physical flick and should not draw across the desktop.
     if (distance > 4096.0f) {
-        points_.push_back({sample.position, sample.seconds, 0, true});
+        points_.push_back({sample.position, sample.seconds, 0, true, path_distance_});
         emission_ = 0;
     } else {
         // A fresh stroke after a pause begins at the last known cursor position without
         // connecting to the old, still-fading stroke.
         if (dt > 0.10) {
-            previous = {previous.pos, sample.seconds - std::min(1.0 / 120.0, dt / 2), 0, true};
+            previous = {previous.pos, sample.seconds - std::min(1.0 / 120.0, dt / 2), 0, true, path_distance_};
             points_.push_back(previous);
             dt = sample.seconds - previous.time;
             emission_ = 0;
         }
         const float instantaneous = std::min(6000.0f, distance / static_cast<float>(std::max(dt, 0.0001)));
         const float smoothed = std::min(6000.0f, previous.speed * 0.25f + instantaneous * 0.75f);
-        points_.push_back({sample.position, sample.seconds, smoothed, false});
-        emit(previous.pos, sample.position, sample.seconds, smoothed, config);
+        const double path_start = path_distance_;
+        path_distance_ += distance;
+        points_.push_back({sample.position, sample.seconds, smoothed, false, path_distance_});
+        emit(previous.pos, sample.position, sample.seconds, smoothed, path_start, config);
     }
     while (points_.size() > kMaxPoints) points_.pop_front();
+    trim_length(config);
+}
+
+void TrailModel::trim_length(const Config& config) {
+    const double cutoff = path_distance_ - std::clamp(config.max_trail_length_px, kMinTrailLengthPx, kMaxTrailLengthPx);
+    if (cutoff <= 0) return;
+    while (points_.size() > 1 && points_[1].path_distance <= cutoff) points_.pop_front();
+    if (points_.size() > 1 && points_.front().path_distance < cutoff && !points_[1].break_before) {
+        Point& start = points_.front();
+        const Point& end = points_[1];
+        const double span = end.path_distance - start.path_distance;
+        if (span > 0) {
+            const float t = static_cast<float>((cutoff - start.path_distance) / span);
+            start.pos = mix(start.pos, end.pos, t);
+            start.time += (end.time - start.time) * t;
+            start.speed = mix(start.speed, end.speed, t);
+            start.path_distance = cutoff;
+        }
+    }
+    if (!points_.empty()) points_.front().break_before = true;
+    particles_.erase(std::remove_if(particles_.begin(), particles_.end(), [=](const Particle& p) {
+        return p.path_distance < cutoff;
+    }), particles_.end());
 }
 
 void TrailModel::update(double now, const Config& config) {
     const double lifetime = std::clamp(config.fade_duration_ms, 100, 1500) / 1000.0;
     while (!points_.empty() && now - points_.front().time >= lifetime) points_.pop_front();
-    particles_.erase(std::remove_if(particles_.begin(), particles_.end(), [=](const Particle& p) {
+    if (!config.sparks_enabled) { particles_.clear(); emission_ = 0; }
+    else particles_.erase(std::remove_if(particles_.begin(), particles_.end(), [=](const Particle& p) {
         return now - p.born >= lifetime * p.life_scale;
     }), particles_.end());
+    trim_length(config); // applies a shorter limit immediately, even without new input
 }
 
 void TrailModel::build(double now, const Config& config, DesktopBounds bounds, std::vector<Vertex>& out) const {
@@ -116,9 +144,10 @@ void TrailModel::build(double now, const Config& config, DesktopBounds bounds, s
     if (bounds.width <= 0 || bounds.height <= 0) return;
     const float lifetime = static_cast<float>(std::clamp(config.fade_duration_ms, 100, 1500)) / 1000.0f;
     const float thickness = std::clamp(config.max_thickness_px, 2.0f, 32.0f);
-    const float glow = std::clamp(config.glow_intensity, 0.0f, 2.0f);
+    const float glow = config.glow_enabled ? std::clamp(config.glow_intensity, 0.0f, 2.0f) : 0.0f;
 
-    if (config.mode != TrailMode::Sparks && points_.size() >= 2) {
+    // A sparks-only style falls back to a ribbon while sparks are disabled.
+    if ((config.mode != TrailMode::Sparks || !config.sparks_enabled) && points_.size() >= 2) {
         struct Center { Vec2 pos; float radius, opacity; bool start; };
         std::vector<Center> centers;
         centers.reserve(std::min(kMaxCenters, points_.size() * 4));
@@ -168,7 +197,7 @@ void TrailModel::build(double now, const Config& config, DesktopBounds bounds, s
                  vert(vec_add(b.pos, nb), -1, b.opacity), vert(sub(b.pos, nb), 1, b.opacity));
         }
     }
-    if (config.mode != TrailMode::Ribbon) {
+    if (config.mode != TrailMode::Ribbon && config.sparks_enabled) {
         // Analytic drag and gravity: the result is independent of frame rate.
         constexpr float drag = 3.2f, gravity = 90.0f;
         for (const Particle& p : particles_) {

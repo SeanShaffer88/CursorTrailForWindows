@@ -5,6 +5,9 @@
   "fade_duration_ms": 350,
   "max_thickness_px": 12.0,
   "glow_intensity": 1.2,
+  "max_trail_length_px": 1200,
+  "glow_enabled": true,
+  "sparks_enabled": true,
   "idle_fps_sleep": true,
   "enabled": true,
   "toggle_hotkey": "Ctrl+Alt+T"

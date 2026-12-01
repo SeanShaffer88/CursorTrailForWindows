@@ -11,8 +11,8 @@ mkdir -p "$(dirname "$OUT")"
 "$ZIG" c++ -target x86_64-windows-gnu -std=c++20 -O2 -s -Wall -Wextra -municode \
   -DUNICODE -D_UNICODE -DNOMINMAX -DWIN32_LEAN_AND_MEAN -I src \
   src/main.cpp src/config.cpp src/input.cpp src/overlay.cpp src/renderer.cpp \
-  src/settings.cpp src/trail.cpp src/tray.cpp "$TMP_DIR/app.res" \
-  -ld3d11 -ldxgi -ldwmapi -ldcomp -ld3dcompiler_47 -luser32 -lgdi32 -lshell32 -lole32 \
+  src/settings.cpp src/startup.cpp src/startup_template.cpp src/trail.cpp src/tray.cpp "$TMP_DIR/app.res" \
+  -ld3d11 -ldxgi -ldwmapi -ldcomp -ld3dcompiler_47 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -ladvapi32 \
   -Wl,--subsystem,windows -o "$TMP_DIR/CursorTrail.exe"
 cp "$TMP_DIR/CursorTrail.exe" "$OUT"
 printf 'Built %s\n' "$OUT"

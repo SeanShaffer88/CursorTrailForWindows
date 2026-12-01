@@ -9,6 +9,8 @@
 *.ilk
 config.json
 config.json.tmp
+config.json.bak*
+config.json.invalid*
 # The requested portable deliverable is deliberately included.
 !/release/CursorTrail.exe
 !/release/config.json

@@ -31,7 +31,7 @@ private:
     };
     void menu();
     void add_item(HMENU menu, UINT id, const wchar_t* label, const std::wstring& detail,
-                  COLORREF dot, HMENU submenu = nullptr, bool separator = false);
+                  COLORREF dot, HMENU submenu = nullptr, bool separator = false, bool disabled = false);
     void fill_notify(NOTIFYICONDATAW& data) const;
     HWND owner_;
     HINSTANCE instance_;
