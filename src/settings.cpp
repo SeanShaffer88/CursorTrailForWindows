@@ -461,8 +461,20 @@ void Settings::key_down(WPARAM key) {
         const int direction = key == VK_LEFT || key == VK_DOWN || key == VK_HOME ? -1 : 1;
         Config c = delegate_.current_config();
         if (editing_styles_ && focus_ < kTrailModeCount && !limit) {
-            const int step = (key == VK_UP || key == VK_DOWN) ? 2 : 1;
-            focus_ = (focus_ + direction * step + kTrailModeCount) % kTrailModeCount;
+            if (key == VK_UP) {
+                if (focus_ >= 2) focus_ -= 2;
+                else {
+                    // Wrap to the last entry in the same column, even when the
+                    // final row has only one style.
+                    int last = kTrailModeCount - 1;
+                    if (last % 2 != focus_ % 2) --last;
+                    focus_ = last;
+                }
+            } else if (key == VK_DOWN) {
+                focus_ = focus_ + 2 < kTrailModeCount ? focus_ + 2 : focus_ % 2;
+            } else {
+                focus_ = (focus_ + direction + kTrailModeCount) % kTrailModeCount;
+            }
             c.mode = kStyleModes[focus_];
         } else if (editing_styles_ && focus_ == kStyleSizeFocus)
             c.particle_size_px = limit ? (direction < 0 ? 2 : 32) : std::clamp(c.particle_size_px + direction, 2, 32);

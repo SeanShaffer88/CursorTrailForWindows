@@ -121,6 +121,15 @@ int main() {
         key(window, VK_TAB); key(window, VK_RETURN); // Done returns to the main page
         key(window, VK_RETURN); // reopen styles from the focused entry
         key(window, VK_RIGHT); CHECK(delegate.config.mode == ct::TrailMode::Orbit);
+        key(window, VK_UP); CHECK(delegate.config.mode == ct::TrailMode::Ribbon);
+        key(window, VK_UP); CHECK(delegate.config.mode == ct::TrailMode::None); // wrap in the left column
+        GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+        CHECK(std::wstring(title).find(L"No trail style, selected") != std::wstring::npos);
+        key(window, VK_DOWN); CHECK(delegate.config.mode == ct::TrailMode::Ribbon);
+        key(window, VK_RIGHT); CHECK(delegate.config.mode == ct::TrailMode::Dotted);
+        key(window, VK_UP); CHECK(delegate.config.mode == ct::TrailMode::Hybrid); // wrap in the right column
+        key(window, VK_DOWN); CHECK(delegate.config.mode == ct::TrailMode::Dotted);
+        key(window, VK_DOWN); CHECK(delegate.config.mode == ct::TrailMode::Comet);
         key(window, VK_ESCAPE); // return without closing settings
         CHECK(IsWindowVisible(window));
         settings.destroy();
