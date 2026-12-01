@@ -43,22 +43,26 @@ int wmain(int argc, wchar_t** argv) {
                 std::wcerr << L"Startup task XML validation failed: " << error << L'\n'; result = 1;
             } else if (roundtrip) {
                 TemporaryTask test{L"-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64())};
-                bool enabled = false;
-                if (!ct::startup_test_support::query(test.suffix, enabled, error) || enabled) {
+                bool enabled = false, exists = false;
+                if (!ct::startup_test_support::query(test.suffix, enabled, error, &exists) || exists) {
                     std::wcerr << L"Test task name was not available: " << error << L'\n'; result = 1;
-                } else if (!ct::startup_test_support::set(test.suffix, true, executable, error)) {
-                    std::wcerr << L"Could not create temporary startup task: " << error << L'\n'; result = 1;
                 } else {
-                    test.created = true;
-                    if (!ct::startup_test_support::query(test.suffix, enabled, error) || !enabled) {
+                    bool registered = false;
+                    const bool ok = ct::startup_test_support::set(test.suffix, true, executable, error, &registered);
+                    test.created = registered; // also clean up if Windows registered it with a warning
+                    if (!ok) {
+                        std::wcerr << L"Could not create temporary startup task: " << error << L'\n'; result = 1;
+                    } else if (!ct::startup_test_support::query(test.suffix, enabled, error, &exists) || !exists || !enabled) {
                         std::wcerr << L"Temporary startup task was not enabled: " << error << L'\n'; result = 1;
                     }
-                    if (!ct::startup_test_support::set(test.suffix, false, {}, error)) {
-                        std::wcerr << L"Could not remove temporary startup task: " << error << L'\n'; result = 1;
-                    } else {
-                        test.created = false;
-                        if (!ct::startup_test_support::query(test.suffix, enabled, error) || enabled) {
-                            std::wcerr << L"Temporary startup task remained enabled: " << error << L'\n'; result = 1;
+                    if (test.created) {
+                        if (!ct::startup_test_support::set(test.suffix, false, {}, error)) {
+                            std::wcerr << L"Could not remove temporary startup task: " << error << L'\n'; result = 1;
+                        } else {
+                            test.created = false;
+                            if (!ct::startup_test_support::query(test.suffix, enabled, error, &exists) || exists) {
+                                std::wcerr << L"Temporary startup task remained registered: " << error << L'\n'; result = 1;
+                            }
                         }
                     }
                 }

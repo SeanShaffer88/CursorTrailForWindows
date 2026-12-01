@@ -69,17 +69,19 @@ void Tray::on_callback(LPARAM lparam) {
     else if (event == NIN_SELECT || event == NIN_KEYSELECT || event == WM_LBUTTONDBLCLK) delegate_.show_settings();
 }
 void Tray::add_item(HMENU menu_handle, UINT id, const wchar_t* label, const std::wstring& detail,
-                    COLORREF dot, HMENU submenu, bool separator, bool disabled) {
+                    COLORREF dot, HMENU submenu, bool separator, bool disabled, bool checked) {
     auto item = std::make_unique<MenuItem>();
     item->id = id; item->label = label; item->detail = detail; item->dot = dot;
+    item->accessible_label = item->label;
+    if (!detail.empty()) item->accessible_label += L" — " + detail;
     item->separator = separator; item->submenu = submenu != nullptr;
     MENUITEMINFOW info{};
     info.cbSize = sizeof(info);
     info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING | MIIM_STATE;
     info.fType = MFT_OWNERDRAW;
-    info.fState = disabled ? MFS_DISABLED : MFS_ENABLED;
+    info.fState = (disabled ? MFS_DISABLED : MFS_ENABLED) | (checked ? MFS_CHECKED : MFS_UNCHECKED);
     info.wID = id; info.dwItemData = reinterpret_cast<ULONG_PTR>(item.get());
-    info.dwTypeData = const_cast<wchar_t*>(item->label.c_str());
+    info.dwTypeData = item->accessible_label.data();
     if (submenu) { info.fMask |= MIIM_SUBMENU; info.hSubMenu = submenu; }
     InsertMenuItemW(menu_handle, GetMenuItemCount(menu_handle), TRUE, &info);
     menu_items_.push_back(std::move(item));
@@ -107,7 +109,8 @@ void Tray::menu() {
     add_item(root, 0, L"Quick presets", L"", RGB(251, 73, 52), presets);
     add_item(root, 0, L"", L"", 0, nullptr, true);
     add_item(root, kStartup, L"Launch with Windows", startup_available ? (startup ? L"On" : L"Off") : L"Unavailable",
-             startup && startup_available ? RGB(184, 187, 38) : RGB(146, 131, 116), nullptr, false, !startup_available);
+             startup && startup_available ? RGB(184, 187, 38) : RGB(146, 131, 116), nullptr, false, false,
+             startup && startup_available);
     add_item(root, kOpenConfig, L"Open config folder", L"", RGB(168, 153, 132));
     add_item(root, kSettings, L"Settings…", L"", RGB(168, 153, 132));
     add_item(root, kExit, L"Exit", L"", RGB(168, 153, 132));
@@ -122,7 +125,14 @@ void Tray::menu() {
     if (command == kToggle) { config.enabled = !config.enabled; delegate_.update_config(config); }
     else if (command == kSettings) delegate_.show_settings();
     else if (command == kOpenConfig) delegate_.open_config_folder();
-    else if (command == kStartup && startup_available) delegate_.set_launch_with_windows(!startup);
+    else if (command == kStartup) {
+        if (startup_available) delegate_.set_launch_with_windows(!startup);
+        else {
+            std::wstring message = L"Could not read Launch with Windows. Check the Task Scheduler service and your account's permissions.";
+            if (!startup_error.empty()) message += L"\n\n" + startup_error;
+            MessageBoxW(owner_, message.c_str(), L"CursorTrail", MB_OK | MB_ICONWARNING);
+        }
+    }
     else if (command == kExit) delegate_.request_exit();
     else if (command >= kPresetBase && command < kPresetBase + 6) {
         apply_preset(config, static_cast<Preset>(command - kPresetBase));

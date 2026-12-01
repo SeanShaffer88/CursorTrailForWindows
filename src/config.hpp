@@ -60,6 +60,13 @@ struct LoadResult {
 };
 LoadResult load_config(const std::filesystem::path& path, Config& out);
 std::filesystem::path config_backup_path(const std::filesystem::path& path);
+struct RecoveryResult {
+    LoadResult primary;
+    bool used_backup = false;
+};
+// On a missing, invalid, or unreadable primary, try the last-known-good backup.
+// Neither file is modified; 'out' remains unchanged if neither can be loaded.
+RecoveryResult load_config_with_recovery(const std::filesystem::path& path, Config& out);
 // Only a valid configuration can replace the last-known-good backup.
 bool backup_valid_config(const std::filesystem::path& path, std::string& error);
 // Invalid existing files are copied to a unique .invalid file before replacement.

@@ -109,13 +109,17 @@ bool App::initialize() {
     auto dir = executable_path_.parent_path();
     if (dir.empty()) { error_box(L"Could not determine the executable directory."); return false; }
     config_path_ = dir / L"config.json";
-    auto loaded = load_config(config_path_, config_);
+    auto recovery = load_config_with_recovery(config_path_, config_);
+    const auto& loaded = recovery.primary;
     if (loaded.status == LoadStatus::Missing) {
         std::string error;
         if (!save_config(config_path_, config_, error)) {
-            error_box(L"Could not create config.json beside CursorTrail.exe. Move the executable to a writable folder.\n\n" +
-                      widen_utf8(error), MB_ICONWARNING);
+            std::wstring message = L"Could not create config.json beside CursorTrail.exe. Move the executable to a writable folder. ";
+            message += recovery.used_backup ? L"The backup is being used for this session." : L"Defaults are being used for this session.";
+            error_box(message + L"\n\n" + widen_utf8(error), MB_ICONWARNING);
             save_error_reported_ = true;
+        } else if (recovery.used_backup) {
+            error_box(L"config.json was missing and has been restored from the last-known-good backup.", MB_ICONWARNING);
         }
     } else if (loaded.status == LoadStatus::Loaded) {
         std::string error;
@@ -125,11 +129,8 @@ bool App::initialize() {
             save_error_reported_ = true;
         }
     } else {
-        Config backup;
-        const bool recovered = load_config(config_backup_path(config_path_), backup).status == LoadStatus::Loaded;
-        if (recovered) config_ = backup;
         std::wstring message = L"Could not load the adjacent config.json. The file has not been changed. ";
-        message += recovered ? L"The last-known-good backup is being used. " : L"Defaults are being used. ";
+        message += recovery.used_backup ? L"The last-known-good backup is being used. " : L"Defaults are being used. ";
         message += loaded.status == LoadStatus::Invalid
             ? L"If you change a setting, the invalid file will first be copied to config.json.invalid."
             : L"The original cannot be replaced until the read error is resolved.";
@@ -215,8 +216,8 @@ bool App::change_hotkey(Hotkey hotkey, std::wstring& error) {
 }
 void App::restore_defaults() {
     if (MessageBoxW(owner_, L"Restore the default trail, accessibility, and shortcut settings?\n\n"
-                            L"Launch with Windows is not changed.",
-                    L"CursorTrail", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+                            L"This enables the trail, glow, and sparks. Launch with Windows is not changed.",
+                    L"CursorTrail", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return;
     Config defaults;
     std::wstring error;
     const auto shortcut = parse_hotkey(defaults.toggle_hotkey);
@@ -233,10 +234,10 @@ void App::set_launch_with_windows(bool enabled) {
     if (enabled && MessageBoxW(owner_, L"Launch CursorTrail when you sign in to Windows?\n\n"
                                       L"This creates a Windows Task Scheduler entry for your account, outside the portable folder. "
                                       L"No password or elevation is requested. Turn this off before moving or removing the app.",
-                               L"CursorTrail", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+                               L"CursorTrail", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return;
     std::wstring error;
     if (!set_startup(enabled, executable_path_, error))
-        error_box(L"Could not change Launch with Windows. No change was requested to the application settings.\n\n" + error,
+        error_box(L"Windows could not confirm the startup change. The task may exist; check its state in the tray or Task Scheduler.\n\n" + error,
                   MB_ICONWARNING);
 }
 void App::open_config_folder() {

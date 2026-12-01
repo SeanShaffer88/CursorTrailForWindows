@@ -84,8 +84,9 @@ bool scheduler(ComPtr<ITaskService>& service, ComPtr<ITaskFolder>& root, std::ws
 } // namespace
 
 namespace startup_test_support {
-bool query(const std::wstring& suffix, bool& enabled, std::wstring& error) {
+bool query(const std::wstring& suffix, bool& enabled, std::wstring& error, bool* exists) {
     enabled = false; error.clear();
+    if (exists) *exists = false;
     std::wstring sid;
     if (!user_sid(sid, error)) return false;
     ComPtr<ITaskService> service; ComPtr<ITaskFolder> root;
@@ -96,6 +97,7 @@ bool query(const std::wstring& suffix, bool& enabled, std::wstring& error) {
     HRESULT hr = root->GetTask(name.get(), task.put());
     if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) return true;
     if (FAILED(hr)) { error = failure(L"Read the startup task", hr); return false; }
+    if (exists) *exists = true;
     VARIANT_BOOL value = VARIANT_FALSE;
     hr = task->get_Enabled(&value);
     if (FAILED(hr)) { error = failure(L"Read the startup task state", hr); return false; }
@@ -104,8 +106,9 @@ bool query(const std::wstring& suffix, bool& enabled, std::wstring& error) {
 }
 
 bool set_impl(const std::wstring& suffix, bool enabled, const std::filesystem::path& executable,
-              bool validate_only, std::wstring& error) {
+              bool validate_only, std::wstring& error, bool* registered) {
     error.clear();
+    if (registered) *registered = false;
     std::wstring sid;
     if (!user_sid(sid, error)) return false;
     ComPtr<ITaskService> service; ComPtr<ITaskFolder> root;
@@ -131,13 +134,23 @@ bool set_impl(const std::wstring& suffix, bool enabled, const std::filesystem::p
     const HRESULT hr = root->RegisterTask(name.get(), xml.get(), flags, identity, empty,
                                           TASK_LOGON_INTERACTIVE_TOKEN, empty, task.put());
     if (FAILED(hr)) { error = failure(validate_only ? L"Validate the startup task" : L"Create the startup task", hr); return false; }
+    if (registered && !validate_only) *registered = true;
+    // These are success-severity HRESULTs, but they mean the registered task may
+    // not run. Do not silently present them as a working startup registration.
+    constexpr HRESULT kSomeTriggersFailed = 0x0004131B;
+    constexpr HRESULT kBatchLogonProblem = 0x0004131C;
+    if (hr == kSomeTriggersFailed || hr == kBatchLogonProblem) {
+        error = L"Windows registered the task but reported that it may not start. " + failure(L"Task Scheduler", hr);
+        return false;
+    }
     return true;
 }
 bool validate(const std::filesystem::path& executable, std::wstring& error) {
-    return set_impl(L"-validation", true, executable, true, error);
+    return set_impl(L"-validation", true, executable, true, error, nullptr);
 }
-bool set(const std::wstring& suffix, bool enabled, const std::filesystem::path& executable, std::wstring& error) {
-    return set_impl(suffix, enabled, executable, false, error);
+bool set(const std::wstring& suffix, bool enabled, const std::filesystem::path& executable, std::wstring& error,
+         bool* registered) {
+    return set_impl(suffix, enabled, executable, false, error, registered);
 }
 } // namespace startup_test_support
 

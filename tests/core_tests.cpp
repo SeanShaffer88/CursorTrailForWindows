@@ -151,12 +151,23 @@ void file_io() {
     CHECK(same_config(ct::Config{}, backed_up)); // previous valid version
     CHECK(ct::backup_valid_config(path, error));
     CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded && same_config(config, backed_up));
+    std::filesystem::remove(path);
+    ct::Config recovered;
+    auto recovery = ct::load_config_with_recovery(path, recovered);
+    CHECK(recovery.primary.status == ct::LoadStatus::Missing && recovery.used_backup);
+    CHECK(same_config(config, recovered));
+    CHECK(ct::save_config(path, recovered, error));
+    CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Loaded && same_config(config, loaded));
     CHECK(!std::filesystem::exists(dir / "config.json.tmp"));
     CHECK(!std::filesystem::exists(dir / "config.json.bak.tmp"));
     { std::ofstream f(path, std::ios::binary | std::ios::trunc); f << "{ broken"; }
     ct::Config before = loaded;
     CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Invalid);
     CHECK(same_config(before, loaded));
+    recovered = ct::Config{};
+    recovery = ct::load_config_with_recovery(path, recovered);
+    CHECK(recovery.primary.status == ct::LoadStatus::Invalid && recovery.used_backup);
+    CHECK(same_config(before, recovered));
     CHECK(!ct::backup_valid_config(path, error));
     CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded && same_config(before, backed_up));
     CHECK(ct::save_config(path, config, error));
@@ -176,6 +187,17 @@ void file_io() {
     CHECK(!ct::save_config(path, replacement, error));
     CHECK(ct::load_config(path, loaded).status == ct::LoadStatus::Loaded && same_config(config, loaded));
     std::filesystem::remove(backup);
+    { std::ofstream f(path, std::ios::binary | std::ios::trunc); f << "not JSON"; }
+    { std::ofstream f(backup, std::ios::binary | std::ios::trunc); f << "invalid backup"; }
+    recovered = config;
+    recovery = ct::load_config_with_recovery(path, recovered);
+    CHECK(recovery.primary.status == ct::LoadStatus::Invalid && !recovery.used_backup);
+    CHECK(same_config(config, recovered)); // failure leaves the caller's settings intact
+    CHECK(ct::save_config(path, replacement, error));
+    std::ifstream bad_backup(dir / "config.json.bak.invalid", std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(bad_backup)), {}) == "invalid backup");
+    bad_backup.close();
+    CHECK(ct::load_config(backup, backed_up).status == ct::LoadStatus::Loaded && same_config(replacement, backed_up));
     CHECK(!ct::save_config(dir / "missing" / "config.json", config, error));
     CHECK(!error.empty());
     std::filesystem::remove_all(dir);

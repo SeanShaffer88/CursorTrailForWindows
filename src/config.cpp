@@ -434,6 +434,18 @@ std::filesystem::path config_backup_path(const std::filesystem::path& path) {
     return backup;
 }
 
+RecoveryResult load_config_with_recovery(const std::filesystem::path& path, Config& out) {
+    const auto primary = load_config(path, out);
+    if (primary.status != LoadStatus::Loaded) {
+        Config backup;
+        if (load_config(config_backup_path(path), backup).status == LoadStatus::Loaded) {
+            out = std::move(backup);
+            return {primary, true};
+        }
+    }
+    return {primary, false};
+}
+
 namespace {
 bool replace_file(const std::filesystem::path& temporary, const std::filesystem::path& destination,
                   std::string& error) {
@@ -481,6 +493,16 @@ bool copy_atomically(const std::filesystem::path& source, const std::filesystem:
     std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
         error = "could not create the configuration backup: " + ec.message();
+        std::error_code ignored; std::filesystem::remove(temporary, ignored);
+        return false;
+    }
+    // The source can change after the initial read. Never replace a known-good
+    // backup with an invalid or incomplete copy, even if another process edits it.
+    Config copied;
+    const auto result = load_config(temporary, copied);
+    if (result.status != LoadStatus::Loaded) {
+        error = "the configuration changed or could not be validated while making its backup";
+        if (!result.error.empty()) error += ": " + result.error;
         std::error_code ignored; std::filesystem::remove(temporary, ignored);
         return false;
     }
