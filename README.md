@@ -1,5 +1,14 @@
 # CursorTrail for Windows
 
+Make your mouse pointer easier to follow with a customizable trail on Windows 11.
+
+Download the Windows x64 portable ZIP and extract the whole folder. Start with one trail preset.
+
+[Downloads](https://github.com/SeanShaffer88/CursorTrailForWindows/releases)
+
+<details>
+<summary>Full guide and reference</summary>
+
 CursorTrail is a portable, system-wide cursor trail for Windows 11 x64, made for players, presenters, and anyone who wants their pointer to be easier to follow or more expressive. Inspired by the World of Warcraft addon, it uses a click-through Direct3D 11/DirectComposition desktop overlay rather than injecting into games. It has adjustable and reduced-effects modes, no account, network code, telemetry, or installer.
 
 ## Screenshots
@@ -170,3 +179,5 @@ The following checks require an interactive Windows 11 x64 desktop and have **no
 | Recovery and folder action | Use Open config folder, exit, corrupt `config.json`, restart, change one setting, and inspect the adjacent files. Repeat after temporarily removing the main config. | The valid backup is used automatically; the malformed original is preserved as a unique `.invalid` copy before replacement; a missing main file is restored from a valid backup. |
 | Opt-in startup | Verify no task exists initially. Enable the tray item, inspect the per-user task, sign out/in, then disable it and sign out/in again. Move the app and re-enable if desired. | No automatic start before opt-in or after removal; the opted-in app starts for that user without elevation/password; the task points to the selected executable. |
 | Idle and compatibility | Let the trail fade and inspect GPU activity, restart Explorer, and try a borderless game. Compare an exclusive-fullscreen or elevated window. | Drawing stops when idle, the tray icon returns after Explorer restarts, and the documented fullscreen/privilege limitations are respected. |
+
+</details>
