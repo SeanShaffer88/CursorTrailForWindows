@@ -2,24 +2,13 @@
 
 Make your mouse pointer easier to follow with a customizable trail on Windows 11.
 
+**On this page:** [Start here](#start-here) · [Screenshots](#app-preview) · [Guide](#help-and-reference)
+
+## Start here
+
 Download the Windows x64 portable ZIP and extract the whole folder. Start with one trail preset.
 
 [Downloads](https://github.com/SeanShaffer88/CursorTrailForWindows/releases)
-
-<details>
-<summary>Full guide and reference</summary>
-
-CursorTrail is a portable, system-wide cursor trail for Windows 11 x64, made for players, presenters, and anyone who wants their pointer to be easier to follow or more expressive. Inspired by the World of Warcraft addon, it uses a click-through Direct3D 11/DirectComposition desktop overlay rather than injecting into games. It has adjustable and reduced-effects modes, no account, network code, telemetry, or installer.
-
-## Screenshots
-
-**Settings panel** (v1.0.0; the current panel also includes the controls described below)
-
-![CursorTrail settings panel with trail modes, appearance controls, idle sleep, and global shortcut](assets/screenshots/settings.jpg)
-
-**Cursor trail in action**
-
-![Glowing red cursor trail over Windows File Explorer](assets/screenshots/trail.jpg)
 
 ## Run
 
@@ -34,6 +23,34 @@ The app is portable by default: it runs as the current user without elevation, d
 Requires 64-bit Windows 11, desktop composition, and a Direct3D 11-capable hardware GPU (feature level 10.0 or later). Windows' own Direct3D, DirectComposition, DWM, shader compiler (`D3DCompiler_47.dll`), and Universal CRT components are used; no separately installed runtime or third-party libraries are needed.
 
 > **v1.2.0** adds the subtle first-run profile, the Expressive preset, and improvements to short strokes and fade continuity. The checked-in `release/CursorTrail.exe` is an unsigned cross-build of this source; existing v1.1.0 release assets remain unchanged.
+
+## App preview
+
+![CursorTrail active on a Windows desktop](assets/screenshots/trail.jpg)
+
+<details>
+<summary>More screenshots</summary>
+
+![CursorTrailForWindows: settings](assets/screenshots/settings.jpg)
+
+</details>
+
+## Help and reference
+
+<details>
+<summary>Usage and troubleshooting</summary>
+
+CursorTrail is a portable, system-wide cursor trail for Windows 11 x64, made for players, presenters, and anyone who wants their pointer to be easier to follow or more expressive. Inspired by the World of Warcraft addon, it uses a click-through Direct3D 11/DirectComposition desktop overlay rather than injecting into games. It has adjustable and reduced-effects modes, no account, network code, telemetry, or installer.
+
+## Screenshots
+
+**Settings panel** (v1.0.0; the current panel also includes the controls described below)
+
+![CursorTrail settings panel with trail modes, appearance controls, idle sleep, and global shortcut](assets/screenshots/settings.jpg)
+
+**Cursor trail in action**
+
+![Glowing red cursor trail over Windows File Explorer](assets/screenshots/trail.jpg)
 
 ## Controls, accessibility, and presets
 
@@ -122,6 +139,37 @@ A valid config is copied to `config.json.bak` on startup and before a later vali
 
 If the main config is missing but a valid backup exists, the app restores it and reports that recovery; otherwise it creates defaults. To restore a backup manually, exit the app and copy `config.json.bak` over `config.json`, keeping any `.invalid` files you want to inspect. If the folder is not writable, changes cannot persist; move the executable and config files to a writable folder.
 
+## How it works and limitations
+
+* The no-activate, tool-window overlay spans the virtual desktop, including monitors with negative screen coordinates. Layered/transparent window styles make it click-through. Display and DPI changes reposition it and resize its GPU buffers; the topmost position is periodically reasserted without activation.
+* A background Raw Input sink synchronizes mouse movement and optional click-ring events with `GetCursorPos` and places QPC-timestamped physical positions in a bounded lock-free SPSC queue. If it overflows, intermediate samples or click events can be dropped and the endpoint is resynchronized to the current cursor position. A separate renderer interpolates Catmull–Rom bands, places dot/pixel/sparkle marks by traveled distance rather than input packet count, adjusts width/brightness by speed, and fades effects over time. Partially expired path segments are clipped at the fade boundary so newer marks are not removed with the older sample. Sparks use frame-rate-independent gravity and drag.
+* A premultiplied-alpha D3D11 composition swap chain draws additive ribbons and particles, then presents at compositor VSync. The implementation first requests `DXGI_SWAP_EFFECT_FLIP_DISCARD`; if a driver/runtime rejects it, it falls back to `FLIP_SEQUENTIAL`, the mode explicitly required in Microsoft's [`CreateSwapChainForComposition` documentation](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforcomposition). With idle sleep enabled, the last transparent frame is presented and the render thread blocks until input or a configuration/display change; it does not keep issuing GPU draw calls.
+* This is an ordinary, non-injected desktop window. **Exclusive fullscreen**, the secure desktop/UAC prompt, higher-privilege windows, protected content, and some anti-cheat configurations can prevent an overlay or hotkey from appearing/working. Borderless-windowed games are the intended gaming mode. A game that hides, locks, or draws its own virtual cursor may not expose the in-game cursor position through `GetCursorPos`. No elevation or UIAccess bypass is attempted.
+* Very large virtual desktops can exceed the GPU's maximum texture size. In that case the app reports the graphics initialization error. Mixed-refresh multi-monitor presentation is paced by DWM, so it is not a guarantee of an independent 240 Hz on every monitor.
+
+## Manual Windows 11 test matrix
+
+The following checks require an interactive Windows 11 x64 desktop and have **not** been verified by the automated CI. Use a disposable writable copy of the app/config, and record GPU, monitor layout/scaling, Windows build, and results when testing.
+
+| Area | Steps | Expected result |
+| --- | --- | --- |
+| First run and presets | Start a fresh writable copy with no config or backup, then apply Expressive and Subtle from both settings and the tray. Restart. Separately test an existing unversioned partial config and a missing primary with a valid old backup. | Fresh installs start with a short ribbon, no glow/sparks/rings, and no speed response. Expressive opts into glow, sparks, and speed response; Subtle reverses them. Changes persist; older settings and valid backups are preserved. |
+| Click-through | With a document or browser underneath the moving trail, click, drag, select text, hover, and scroll. Repeat on another monitor. | The underlying app receives the input; the overlay has no opaque/black background. |
+| Focus and keyboard | Type in another app while moving the pointer; open settings, traverse every control with Tab/Shift+Tab, adjust sliders with arrows/Home/End, edit a color, use Esc, and try the global shortcut. | Moving the pointer never steals focus; settings accept keyboard input with a visible focus indicator; closing them leaves the overlay non-activating. |
+| Display and DPI | Move between monitors with different scaling/refresh rates and negative origins; change scale or orientation and connect/disconnect a monitor while running. Move settings between monitors. | The trail follows the pointer across the virtual desktop; the overlay resizes/repositions without artifacts, and settings remain usable. |
+| Styles and motion | Try each style; vary dot size, spacing, duration, color, glow, and speed sensitivity. Compare slow and fast movement, including short movements smaller than the selected spacing and a fresh stroke after a pause. | Styles are visibly distinct; short Dotted, Pixel and Sparkle strokes leave a mark, subsequent marks remain evenly spaced and fade without dropping early, settings apply and persist, and zero sensitivity removes speed-driven width/brightness changes. |
+| Click rings | Turn rings on in Styles, click without moving and then while dragging; select No trail, then turn rings off. | An expanding ring appears on a mouse-button press without blocking the underlying click, including with No trail; it fades and stops when disabled. |
+| Reduced effects | Enable rings, apply Subtle from settings and the tray, toggle glow/sparks separately, change length, then restart. Try Sparks and Sparkle with sparks off. | Subtle settings take effect immediately and persist; rings, glow, and sparks are off; Sparks and Sparkle fall back to a ribbon and the panel explains that sparks are off. |
+| Defaults and shortcut conflict | Take the default shortcut in another app, set a different CursorTrail shortcut, and use Restore defaults; repeat with the default shortcut free. | Confirmation precedes reset; an unavailable default produces a warning and preserves the old shortcut when possible; the free default registers successfully. Startup is unchanged. |
+| Recovery and folder action | Use Open config folder, exit, corrupt `config.json`, restart, change one setting, and inspect the adjacent files. Repeat after temporarily removing the main config. | The valid backup is used automatically; the malformed original is preserved as a unique `.invalid` copy before replacement; a missing main file is restored from a valid backup. |
+| Opt-in startup | Verify no task exists initially. Enable the tray item, inspect the per-user task, sign out/in, then disable it and sign out/in again. Move the app and re-enable if desired. | No automatic start before opt-in or after removal; the opted-in app starts for that user without elevation/password; the task points to the selected executable. |
+| Idle and compatibility | Let the trail fade and inspect GPU activity, restart Explorer, and try a borderless game. Compare an exclusive-fullscreen or elevated window. | Drawing stops when idle, the tray icon returns after Explorer restarts, and the documented fullscreen/privilege limitations are respected. |
+
+</details>
+
+<details>
+<summary>Build, tests and automation</summary>
+
 ## Build from source
 
 The implementation is C++20 and uses only the Windows SDK and C++ standard library. Install Visual Studio 2022's **Desktop development with C++** workload and a Windows SDK. In an **x64 Native Tools Command Prompt**, either run:
@@ -153,31 +201,5 @@ ctest --test-dir build --output-on-failure
 ### Preparing release assets
 
 Create a GitHub **draft** release whose `vX.Y.Z` tag matches the CMake project version and whose target is the exact full commit SHA. Dispatch the **Build and test** workflow on that commit's branch with `release_tag` set to the same tag. After both test jobs pass, it validates the draft target and uploads the checked-in cross-build, default configuration, portable ZIP, and SHA-256 checksums. It does not publish the release; review the draft and publish it separately.
-
-## How it works and limitations
-
-* The no-activate, tool-window overlay spans the virtual desktop, including monitors with negative screen coordinates. Layered/transparent window styles make it click-through. Display and DPI changes reposition it and resize its GPU buffers; the topmost position is periodically reasserted without activation.
-* A background Raw Input sink synchronizes mouse movement and optional click-ring events with `GetCursorPos` and places QPC-timestamped physical positions in a bounded lock-free SPSC queue. If it overflows, intermediate samples or click events can be dropped and the endpoint is resynchronized to the current cursor position. A separate renderer interpolates Catmull–Rom bands, places dot/pixel/sparkle marks by traveled distance rather than input packet count, adjusts width/brightness by speed, and fades effects over time. Partially expired path segments are clipped at the fade boundary so newer marks are not removed with the older sample. Sparks use frame-rate-independent gravity and drag.
-* A premultiplied-alpha D3D11 composition swap chain draws additive ribbons and particles, then presents at compositor VSync. The implementation first requests `DXGI_SWAP_EFFECT_FLIP_DISCARD`; if a driver/runtime rejects it, it falls back to `FLIP_SEQUENTIAL`, the mode explicitly required in Microsoft's [`CreateSwapChainForComposition` documentation](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforcomposition). With idle sleep enabled, the last transparent frame is presented and the render thread blocks until input or a configuration/display change; it does not keep issuing GPU draw calls.
-* This is an ordinary, non-injected desktop window. **Exclusive fullscreen**, the secure desktop/UAC prompt, higher-privilege windows, protected content, and some anti-cheat configurations can prevent an overlay or hotkey from appearing/working. Borderless-windowed games are the intended gaming mode. A game that hides, locks, or draws its own virtual cursor may not expose the in-game cursor position through `GetCursorPos`. No elevation or UIAccess bypass is attempted.
-* Very large virtual desktops can exceed the GPU's maximum texture size. In that case the app reports the graphics initialization error. Mixed-refresh multi-monitor presentation is paced by DWM, so it is not a guarantee of an independent 240 Hz on every monitor.
-
-## Manual Windows 11 test matrix
-
-The following checks require an interactive Windows 11 x64 desktop and have **not** been verified by the automated CI. Use a disposable writable copy of the app/config, and record GPU, monitor layout/scaling, Windows build, and results when testing.
-
-| Area | Steps | Expected result |
-| --- | --- | --- |
-| First run and presets | Start a fresh writable copy with no config or backup, then apply Expressive and Subtle from both settings and the tray. Restart. Separately test an existing unversioned partial config and a missing primary with a valid old backup. | Fresh installs start with a short ribbon, no glow/sparks/rings, and no speed response. Expressive opts into glow, sparks, and speed response; Subtle reverses them. Changes persist; older settings and valid backups are preserved. |
-| Click-through | With a document or browser underneath the moving trail, click, drag, select text, hover, and scroll. Repeat on another monitor. | The underlying app receives the input; the overlay has no opaque/black background. |
-| Focus and keyboard | Type in another app while moving the pointer; open settings, traverse every control with Tab/Shift+Tab, adjust sliders with arrows/Home/End, edit a color, use Esc, and try the global shortcut. | Moving the pointer never steals focus; settings accept keyboard input with a visible focus indicator; closing them leaves the overlay non-activating. |
-| Display and DPI | Move between monitors with different scaling/refresh rates and negative origins; change scale or orientation and connect/disconnect a monitor while running. Move settings between monitors. | The trail follows the pointer across the virtual desktop; the overlay resizes/repositions without artifacts, and settings remain usable. |
-| Styles and motion | Try each style; vary dot size, spacing, duration, color, glow, and speed sensitivity. Compare slow and fast movement, including short movements smaller than the selected spacing and a fresh stroke after a pause. | Styles are visibly distinct; short Dotted, Pixel and Sparkle strokes leave a mark, subsequent marks remain evenly spaced and fade without dropping early, settings apply and persist, and zero sensitivity removes speed-driven width/brightness changes. |
-| Click rings | Turn rings on in Styles, click without moving and then while dragging; select No trail, then turn rings off. | An expanding ring appears on a mouse-button press without blocking the underlying click, including with No trail; it fades and stops when disabled. |
-| Reduced effects | Enable rings, apply Subtle from settings and the tray, toggle glow/sparks separately, change length, then restart. Try Sparks and Sparkle with sparks off. | Subtle settings take effect immediately and persist; rings, glow, and sparks are off; Sparks and Sparkle fall back to a ribbon and the panel explains that sparks are off. |
-| Defaults and shortcut conflict | Take the default shortcut in another app, set a different CursorTrail shortcut, and use Restore defaults; repeat with the default shortcut free. | Confirmation precedes reset; an unavailable default produces a warning and preserves the old shortcut when possible; the free default registers successfully. Startup is unchanged. |
-| Recovery and folder action | Use Open config folder, exit, corrupt `config.json`, restart, change one setting, and inspect the adjacent files. Repeat after temporarily removing the main config. | The valid backup is used automatically; the malformed original is preserved as a unique `.invalid` copy before replacement; a missing main file is restored from a valid backup. |
-| Opt-in startup | Verify no task exists initially. Enable the tray item, inspect the per-user task, sign out/in, then disable it and sign out/in again. Move the app and re-enable if desired. | No automatic start before opt-in or after removal; the opted-in app starts for that user without elevation/password; the task points to the selected executable. |
-| Idle and compatibility | Let the trail fade and inspect GPU activity, restart Explorer, and try a borderless game. Compare an exclusive-fullscreen or elevated window. | Drawing stops when idle, the tray icon returns after Explorer restarts, and the documented fullscreen/privilege limitations are respected. |
 
 </details>
